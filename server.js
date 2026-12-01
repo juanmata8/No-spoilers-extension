@@ -8,7 +8,7 @@ const typesafeKey = process.env.TYPESAFE_API_KEY;
 const jevModel = process.env.JEV_MODEL || "jev-1.14.0";
 // Best-F1 threshold for the question below, picked on held-out MRBench rows (F1 0.92 on the 1,166 test rows)
 const jevThreshold = Number(process.env.JEV_THRESHOLD || 0.46);
-// DEBUG=1 prints every request, the full Gemini prompt and the extension's page diagnostics
+// DEBUG=1 prints every request and the full Gemini prompt
 const debug = process.env.DEBUG === "1";
 const allowedOrigins = new Set([
   "https://chatgpt.com",
@@ -147,23 +147,6 @@ const server = http.createServer(async (request, response) => {
 
   if (request.method === "OPTIONS") {
     writeJson(response, 204, {}, origin);
-    return;
-  }
-
-  // debug: temporary, remove with the ns-debug code in background.js and content.js
-  if (request.method === "POST" && request.url === "/debug") {
-    try {
-      const { event, data } = JSON.parse(await readRequestBody(request));
-      if (!debug) throw null; // still answer 204 below, just log nothing
-      console.log(`[debug] ${String(event).slice(0, 60)} ${JSON.stringify(data).slice(0, 4000)}`);
-      // debug: keep the latest full page-structure dump in a file next to the repo
-      if (event === "dom" && typeof data?.dom === "string") require("node:fs").writeFileSync(require("node:path").join(__dirname, "..", "tmp", "chatgpt-dom.txt"), `${data.url}\n\n${data.dom}`.slice(0, 200_000));
-    } catch (error) {
-      if (error) console.log("[debug] bad payload");
-    }
-    if (origin && allowedOrigins.has(origin)) response.setHeader("Access-Control-Allow-Origin", origin);
-    response.writeHead(204);
-    response.end();
     return;
   }
 

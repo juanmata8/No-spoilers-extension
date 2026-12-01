@@ -66,9 +66,7 @@
     return pairs;
   }
 
-  // debug: temporary, mirrored to the server log through the background script
-  const debug = (event, data) => { try { chrome.runtime.sendMessage({ type: "ns-debug", event, data: data === undefined ? null : data }, () => void chrome.runtime.lastError); } catch (error) { /* context invalidated */ } };
-  const log = (...args) => { console.log("[No Spoilers]", ...args); debug("log", args.map(String).join(" ")); };
+  const log = (...args) => console.log("[No Spoilers]", ...args);
   const verdicts = new Map(); // pair key -> { answer, state, verdict, ... }: the truth; survives React replacing the nodes
 
   function el(tag, className, ...kids) {
@@ -212,7 +210,6 @@
         rec.state = "unchecked";
         scan();
         console.warn("[No Spoilers] classification failed, reply left visible:", error.name, error.message);
-        debug("error", `${error.name}: ${error.message}`); // debug:
       });
   }
 
@@ -252,51 +249,6 @@
   }
 
   scan();
-
-  // debug: prove injection and report what the page looks like for the first 60s
-  debug("loaded", { url: location.href });
-  let debugScans = 0;
-  const debugTimer = setInterval(() => {
-    debug("scan", {
-      userHeads: document.querySelectorAll(userHead).length, stop: !!document.querySelector(stopSelector),
-      pairs: findPairs().map(({ key, parts }) => ({ key: key.slice(0, 40), parts: parts.map((part) => part.outerHTML.slice(0, 160)), textLength: textOf(parts, "[data-assistant-markdown], .markdown").length, state: verdicts.get(key)?.state || null }))
-    });
-    if (++debugScans >= 40) clearInterval(debugTimer);
-  }, 3000);
-
-  // debug: dump the real page structure (ancestor chains of the last text nodes) whenever it changes
-  let lastDom = "";
-  setInterval(() => {
-    const main = document.querySelector("main") || document.body;
-    const attrs = (el) => [...el.attributes].filter((a) => a.name.startsWith("data-") || ["id", "role", "class"].includes(a.name)).map((a) => `${a.name}="${a.value.slice(0, 80)}"`).join(" ");
-    const walker = document.createTreeWalker(main, NodeFilter.SHOW_TEXT);
-    const texts = [];
-    let node;
-    while ((node = walker.nextNode())) if (node.textContent.trim().length > 3) texts.push(node);
-    const out = texts.slice(-12).map((t) => {
-      const chain = [];
-      for (let e = t.parentElement; e && e !== main.parentElement; e = e.parentElement) chain.push(`<${e.tagName.toLowerCase()} ${attrs(e)}>`);
-      return "TEXT: " + t.textContent.trim().slice(0, 80) + "\n  " + chain.join("\n  ");
-    });
-    const counts = {};
-    main.querySelectorAll("*").forEach((el) => [...el.attributes].forEach((a) => { if (a.name.startsWith("data-")) counts[a.name] = (counts[a.name] || 0) + 1; }));
-    out.push("DATA ATTRS: " + JSON.stringify(counts));
-    const outline = (el, depth) => depth > 14 ? "" : "  ".repeat(depth) + `<${el.tagName.toLowerCase()} ${attrs(el)}${el.getAttribute("aria-label") ? ` aria-label="${el.getAttribute("aria-label")}"` : ""}${el.shadowRoot ? " SHADOW" : ""}> ${[...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent.trim()).join(" ").slice(0, 40)}\n` + [...el.children].filter((c) => !["svg", "path"].includes(c.tagName.toLowerCase())).map((c) => outline(c, depth + 1)).join("");
-    const transcript = document.querySelector("[data-thread-user-message-navigation-content]");
-    if (transcript) out.push("TRANSCRIPT OUTLINE:\n" + outline(transcript, 0) + "\nCOMPOSER BUTTONS: " + [...document.querySelectorAll("form button")].map((b) => `[${b.getAttribute("aria-label") || ""}|${b.getAttribute("data-testid") || ""}]`).join(" "));
-    const dom = out.join("\n\n");
-    if (dom !== lastDom) { lastDom = dom; debug("dom", { url: location.pathname, dom }); }
-  }, 4000);
-
-  const observer = new MutationObserver((mutations) => {
-    scan();
-  });
-
   setInterval(scan, 500);
-
-  observer.observe(document.documentElement, {
-    childList: true,
-    characterData: true,
-    subtree: true
-  });
+  new MutationObserver(scan).observe(document.documentElement, { childList: true, characterData: true, subtree: true });
 })();
