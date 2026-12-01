@@ -12,9 +12,9 @@ const MODELS = [
   { id: "anthropic/claude-haiku-5-5", name: "Claude Haiku 5.5", provider: "Anthropic, baseline", acc: 95.3, own: true },
   { id: "proprietary", name: "Our proprietary model", provider: "Premium, $1 per 100 answers", acc: 99.6, own: false }
 ];
-const st = { sel: MODELS.find(m => m.def).id, keys: {} };
+const state = { sel: MODELS.find(m => m.def).id, keys: {} };
 const $ = id => document.getElementById(id);
-const cur = () => MODELS.find(m => m.id === st.sel) || MODELS.find(m => m.def);
+const current = () => MODELS.find(m => m.id === state.sel) || MODELS.find(m => m.def);
 const keyOf = m => m.provider.split(",")[0];
 
 document.querySelectorAll("[data-icon]").forEach(e => {
@@ -33,8 +33,8 @@ function msg(text, ok) {
 }
 
 function update() {
-  const m = cur();
-  const hasKey = Boolean(st.keys[m.id]);
+  const m = current();
+  const hasKey = Boolean(state.keys[m.id]);
   document.querySelectorAll("[data-active]").forEach(e => e.textContent = m.name);
   document.querySelectorAll("[data-acc]").forEach(e => e.textContent = m.acc + "%");
   $("key-section").hidden = !m.own;
@@ -54,11 +54,11 @@ function update() {
 $("list").innerHTML = MODELS.map(m => `<label class="row"><input type="radio" name="model" value="${m.id}"><span class="t"><b>${m.name}</b><small class="muted">${m.provider}${m.own ? ", own key" : ""}${m.def ? ", default" : ""}</small></span><span class="a muted">${m.acc}%</span></label>`).join("");
 
 $("list").addEventListener("change", async e => {
-  st.sel = e.target.value;
+  state.sel = e.target.value;
   update();
   msg("");
   try {
-    await save({ selectedModel: st.sel });
+    await save({ selectedModel: state.sel });
   } catch {
     msg("Could not save your model choice.");
   }
@@ -74,26 +74,26 @@ $("toggle").addEventListener("click", () => {
 $("save").addEventListener("click", async () => {
   const value = $("key").value.trim();
   if (!value) return msg("Enter an API key before saving.");
-  st.keys[st.sel] = value;
+  state.keys[state.sel] = value;
   try {
-    await save({ apiKeys: st.keys });
+    await save({ apiKeys: state.keys });
     update();
     msg("API key saved in extension storage.", true);
   } catch {
-    delete st.keys[st.sel];
+    delete state.keys[state.sel];
     msg("Could not save the API key.");
   }
 });
 
 $("remove").addEventListener("click", async () => {
-  const old = st.keys[st.sel];
-  delete st.keys[st.sel];
+  const old = state.keys[state.sel];
+  delete state.keys[state.sel];
   try {
-    await save({ apiKeys: st.keys });
+    await save({ apiKeys: state.keys });
     update();
     msg("API key removed.", true);
   } catch {
-    st.keys[st.sel] = old;
+    state.keys[state.sel] = old;
     msg("Could not remove the API key.");
   }
 });
@@ -102,10 +102,10 @@ chrome.storage.local.get(["selectedModel", "apiKeys"], settings => {
   if (chrome.runtime.lastError) {
     $("banner").hidden = false;
   } else {
-    if (MODELS.some(m => m.id === settings.selectedModel)) st.sel = settings.selectedModel;
-    st.keys = settings.apiKeys || {};
+    if (MODELS.some(m => m.id === settings.selectedModel)) state.sel = settings.selectedModel;
+    state.keys = settings.apiKeys || {};
   }
-  const radio = $("list").querySelector(`input[value="${st.sel}"]`);
+  const radio = $("list").querySelector(`input[value="${state.sel}"]`);
   if (radio) radio.checked = true;
   update();
 });

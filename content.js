@@ -12,8 +12,8 @@
     flag: '<path d="M5 21V4h11l-2 4 2 4H5"/>'
   };
 
-  // Real chatgpt.com, logged in (Nov 2026, from ../tmp/chatgpt-dom.txt): no message ids, no roles on the reply.
-  // The only stable hook is the sr-only heading of the user turn; the reply is whatever follows that turn.
+  // ChatGPT gives replies no id or role, so we find the hidden heading of each user turn
+  // and treat everything after it as the reply.
   const userHead = 'h4[data-conversation-role="user"]';
   const userBubble = "[data-user-message-bubble]";
   // Fallback: the logged-out site (li[data-message-role]) and the older one ([data-message-author-role]).
@@ -67,7 +67,8 @@
   }
 
   const log = (...args) => console.log("[No Spoilers]", ...args);
-  const verdicts = new Map(); // pair key -> { answer, state, verdict, ... }: the truth; survives React replacing the nodes
+  // What we know about each reply, kept here because React keeps replacing the DOM nodes.
+  const verdicts = new Map();
 
   function el(tag, className, ...kids) {
     const element = document.createElement(tag);
@@ -102,7 +103,7 @@
     } else {
       document.execCommand("insertText", false, text);
     }
-    // shortcut: guessed send-button selectors, then Enter; the text stays in the box if neither sends it
+    // Click send, or press Enter if we can't find the button.
     setTimeout(() => {
       const send = document.querySelector('[data-testid="send-button"], button[aria-label*="Send"]');
       if (send) send.click();
@@ -163,8 +164,7 @@
   }
 
   function classifyAnswer(question, answer, rec, key) {
-    console.log("[Answer classification] Sending question and answer to the local server.");
-    log("sent to background, answer length", answer.length);
+    log("checking reply, length", answer.length);
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 15000);
     // Storage failure must not break classification: send without model/key.
@@ -230,7 +230,7 @@
           if (!rec) log("matched assistant turn", key.slice(0, 60));
           const decided = rec && ["shown", "false"].includes(rec.state); // the user's own choice outlives a text change
           const checks = rec?.sent ? (rec.checks || 0) + 1 : rec?.checks || 0;
-          // shortcut: at most 3 re-checks per reply, so a page that keeps touching the text cannot loop us
+          // Re-check a reply at most 3 times, in case the page keeps changing its text.
           rec = decided || checks > 3 ? Object.assign(rec, { answer }) : { answer, since: Date.now(), state: "checking", checks, hinted: rec?.hinted };
           verdicts.set(key, rec);
         }

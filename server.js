@@ -3,7 +3,7 @@ const http = require("node:http");
 const port = Number(process.env.PORT || 3000);
 const apiKey = process.env.GEMINI_API_KEY;
 const model = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
-// When set, /classify uses Jev (TypeSafe) instead of Gemini
+// Used for Jev, and preferred over Gemini when the popup picks a model the server does not know
 const typesafeKey = process.env.TYPESAFE_API_KEY;
 const jevModel = process.env.JEV_MODEL || "jev-1.14.0";
 // Best-F1 threshold for the question below, picked on held-out MRBench rows (F1 0.92 on the 1,166 test rows)
@@ -43,25 +43,15 @@ function readRequestBody(request) {
 async function askGemini(prompt, responseMimeType, key = apiKey, geminiModel = model) {
   if (debug) console.log(`--- Prompt for Gemini ${geminiModel} ---\n${prompt}\n--- End prompt ---`);
 
-  const response = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(geminiModel)}:generateContent`,
-    {
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(geminiModel)}:generateContent`;
+  const response = await fetch(url, {
     body: JSON.stringify({
-      contents: [{
-        role: "user",
-        parts: [{
-          text: prompt
-        }]
-      }],
+      contents: [{ role: "user", parts: [{ text: prompt }] }],
       generationConfig: responseMimeType ? { responseMimeType } : undefined
     }),
-    headers: {
-      "Content-Type": "application/json",
-      "x-goog-api-key": key
-    },
+    headers: { "Content-Type": "application/json", "x-goog-api-key": key },
     method: "POST"
-    }
-  );
+  });
 
   const data = await response.json();
   if (!response.ok) {
@@ -71,7 +61,7 @@ async function askGemini(prompt, responseMimeType, key = apiKey, geminiModel = m
 
   return data.candidates?.[0]?.content?.parts
     ?.map((part) => part.text || "")
-    .join("") || "No analysis was returned.";
+    .join("") || "";
 }
 
 async function classifyAnswer(question, answer, key, geminiModel) {
