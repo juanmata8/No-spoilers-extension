@@ -1,7 +1,7 @@
 /* No Spoilers, option A. Monochrome: every colour is derived from the host page's text colour,
    so the card follows ChatGPT's light and dark themes without its own palette. */
-[data-ns-state="checking"] > :not([data-ns-ui]),
-[data-ns-state="covered"] > :not([data-ns-ui]) { display: none !important; }
+[data-ns-state="checking"],
+[data-ns-state="covered"] { display: none !important; }
 
 [data-ns-ui] { color: inherit; font: 14px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
 [data-ns-ui] .ns-icon { display: inline-flex; flex: none; }

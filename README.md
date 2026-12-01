@@ -10,6 +10,8 @@ On macOS or Linux (Node 20.6+), copy `.env.example` to `.env`, fill in your key 
 node --env-file=.env server.js
 ```
 
+Pick the model in the extension popup. Paste its API key in the popup, or set `TYPESAFE_API_KEY` (Jev) or `GEMINI_API_KEY` (Gemini) in `.env`.
+
 In PowerShell, set the API key for the current terminal and start the server:
 
 ```powershell

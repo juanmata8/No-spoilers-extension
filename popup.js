@@ -1,102 +1,111 @@
 "use strict";
 
-const models = [
-  { id: "typesafe/jev-latest", name: "Our optimised Jev", provider: "Typesafe · V5, threshold 0.695", accuracy: 95.7, free: true, description: "Bring your Typesafe API key." },
-  { id: "gemini/gemini-flash-lite-latest", name: "Our optimised Gemini", provider: "Google Gemini · V5", accuracy: 96.7, free: true, description: "Bring your Google AI API key." },
-  { id: "gemini/gemini-3.5-flash-lite", name: "Gemini 3.5 Flash Lite", provider: "Google Gemini · V5", accuracy: 97, free: true },
-  { id: "anthropic/claude-haiku-5-5", name: "Claude Haiku 5.5", provider: "Anthropic · Baseline", accuracy: 95.3, free: true, description: "Bring your Anthropic API key." },
-  { id: "proprietary", name: "Our proprietary model", provider: "Conversation Guard Premium", accuracy: 99.6, free: false, description: "Our highest-performing detection model. $1 per 100 answers.", premium: true }
+const ICONS = {
+  brand: '<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6l8-3z"/><path d="M8.5 12h7"/>',
+  chevron: '<path d="M6 9l6 6 6-6"/>'
+};
+// content.js sends the selected id to the server, which runs typesafe/* on Jev and gemini/* on Gemini
+const MODELS = [
+  { id: "typesafe/jev-latest", name: "Our optimised Jev", provider: "TypeSafe", acc: 95.7, own: true },
+  { id: "gemini/gemini-flash-lite-latest", name: "Our optimised Gemini", provider: "Google", acc: 96.7, own: true, def: true },
+  { id: "gemini/gemini-3.5-flash-lite", name: "Gemini 3.5 Flash Lite", provider: "Google", acc: 97, own: true },
+  { id: "anthropic/claude-haiku-5-5", name: "Claude Haiku 5.5", provider: "Anthropic, baseline", acc: 95.3, own: true },
+  { id: "proprietary", name: "Our proprietary model", provider: "Premium, $1 per 100 answers", acc: 99.6, own: false }
 ];
-let selected;
-let keys = {};
-const cards = document.getElementById("cards");
-const config = document.getElementById("config");
-const key = document.getElementById("api-key");
+const st = { sel: MODELS.find(m => m.def).id, keys: {} };
+const $ = id => document.getElementById(id);
+const cur = () => MODELS.find(m => m.id === st.sel) || MODELS.find(m => m.def);
+const keyOf = m => m.provider.split(",")[0];
 
-function showError(text) {
-  const error = document.getElementById("startup-error");
-  error.textContent = text;
-  error.style.display = "block";
-}
+document.querySelectorAll("[data-icon]").forEach(e => {
+  e.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' + ICONS[e.dataset.icon] + "</svg>";
+});
 
 function save(values) {
   return new Promise((resolve, reject) => {
-    chrome.storage.local.set(values, () => chrome.runtime.lastError
-      ? reject(chrome.runtime.lastError)
-      : resolve());
+    chrome.storage.local.set(values, () => chrome.runtime.lastError ? reject(chrome.runtime.lastError) : resolve());
   });
 }
 
-function render() {
-  cards.innerHTML = models.map(model => `<article class="card ${model.premium ? "premium " : ""}${model.id === selected ? "selected" : ""}" data-id="${model.id}"><div class="card-top"><div><div class="name">${model.name}</div><div class="provider">${model.provider}</div><div class="identifier">${model.id}</div></div><div class="accuracy">${model.accuracy}%</div></div>${model.description ? `<div class="description">${model.description}</div>` : ""}<span class="badge">${model.free ? "FREE · own key" : "PREMIUM · $1 / 100 answers"}</span><div class="bar"><div class="fill" style="width:${model.accuracy}%"></div></div></article>`).join("");
-  cards.querySelectorAll(".card").forEach(card => card.addEventListener("click", () => select(card.dataset.id)));
-  const current = models.find(model => model.id === selected) || models[1];
-  document.getElementById("active-model").textContent = current.name;
-  if (current.free) {
-    config.classList.add("visible");
-    document.getElementById("key-label").textContent = `${current.provider.split(" · ")[0]} API key`;
-    document.getElementById("configured").textContent = keys[current.id] ? "✓ API key configured" : "No API key configured";
-    key.value = "";
-  } else {
-    config.classList.remove("visible");
-  }
+function msg(text, ok) {
+  $("msg").textContent = text ? (ok ? "" : "Error: ") + text : "";
+  $("msg").hidden = !text;
 }
 
-async function select(id) {
-  selected = id;
-  try {
-    await save({ selectedModel: id });
-    render();
-  } catch (error) {
-    showError("Could not save your model selection.");
-  }
+function update() {
+  const m = cur();
+  const hasKey = Boolean(st.keys[m.id]);
+  document.querySelectorAll("[data-active]").forEach(e => e.textContent = m.name);
+  document.querySelectorAll("[data-acc]").forEach(e => e.textContent = m.acc + "%");
+  $("key-section").hidden = !m.own;
+  $("key-label").textContent = keyOf(m) + " API key";
+  $("key").value = "";
+  $("key").type = "password";
+  $("toggle").textContent = "Show";
+  $("toggle").setAttribute("aria-pressed", "false");
+  $("status").textContent = hasKey ? "Key saved" : "No key";
+  $("status").dataset.on = hasKey ? "1" : "";
+  $("remove").disabled = !hasKey;
+  $("keystate").textContent = !m.own ? "Billed at $1 per 100 answers."
+    : hasKey ? `Your ${keyOf(m)} key is saved.`
+    : `No ${keyOf(m)} key saved here, so the local server uses its own.`;
 }
 
-document.getElementById("toggle-key").addEventListener("click", () => {
-  key.type = key.type === "password" ? "text" : "password";
-  document.getElementById("toggle-key").textContent = key.type === "password" ? "Show" : "Hide";
-});
+$("list").innerHTML = MODELS.map(m => `<label class="row"><input type="radio" name="model" value="${m.id}"><span class="t"><b>${m.name}</b><small class="muted">${m.provider}${m.own ? ", own key" : ""}${m.def ? ", default" : ""}</small></span><span class="a muted">${m.acc}%</span></label>`).join("");
 
-document.getElementById("save-key").addEventListener("click", async () => {
-  const value = key.value.trim();
-  const message = document.getElementById("message");
-  if (!value) {
-    message.textContent = "Enter an API key before saving.";
-    message.className = "message error";
-    return;
-  }
-  keys[selected] = value;
+$("list").addEventListener("change", async e => {
+  st.sel = e.target.value;
+  update();
+  msg("");
   try {
-    await save({ apiKeys: keys });
-    message.textContent = "API key saved securely in extension storage.";
-    message.className = "message success";
-    render();
-  } catch (error) {
-    message.textContent = "Could not save the API key.";
-    message.className = "message error";
+    await save({ selectedModel: st.sel });
+  } catch {
+    msg("Could not save your model choice.");
   }
 });
 
-document.getElementById("remove-key").addEventListener("click", async () => {
-  delete keys[selected];
-  const message = document.getElementById("message");
+$("toggle").addEventListener("click", () => {
+  const show = $("key").type === "password";
+  $("key").type = show ? "text" : "password";
+  $("toggle").textContent = show ? "Hide" : "Show";
+  $("toggle").setAttribute("aria-pressed", String(show));
+});
+
+$("save").addEventListener("click", async () => {
+  const value = $("key").value.trim();
+  if (!value) return msg("Enter an API key before saving.");
+  st.keys[st.sel] = value;
   try {
-    await save({ apiKeys: keys });
-    message.textContent = "API key removed.";
-    message.className = "message success";
-    render();
-  } catch (error) {
-    message.textContent = "Could not remove the API key.";
-    message.className = "message error";
+    await save({ apiKeys: st.keys });
+    update();
+    msg("API key saved in extension storage.", true);
+  } catch {
+    delete st.keys[st.sel];
+    msg("Could not save the API key.");
+  }
+});
+
+$("remove").addEventListener("click", async () => {
+  const old = st.keys[st.sel];
+  delete st.keys[st.sel];
+  try {
+    await save({ apiKeys: st.keys });
+    update();
+    msg("API key removed.", true);
+  } catch {
+    st.keys[st.sel] = old;
+    msg("Could not remove the API key.");
   }
 });
 
 chrome.storage.local.get(["selectedModel", "apiKeys"], settings => {
   if (chrome.runtime.lastError) {
-    showError("Storage is unavailable. Reload the extension and try again.");
-    return;
+    $("banner").hidden = false;
+  } else {
+    if (MODELS.some(m => m.id === settings.selectedModel)) st.sel = settings.selectedModel;
+    st.keys = settings.apiKeys || {};
   }
-  selected = settings.selectedModel || "gemini/gemini-flash-lite-latest";
-  keys = settings.apiKeys || {};
-  render();
+  const radio = $("list").querySelector(`input[value="${st.sel}"]`);
+  if (radio) radio.checked = true;
+  update();
 });

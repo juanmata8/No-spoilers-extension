@@ -11,6 +11,9 @@
   "permissions": [
     "storage"
   ],
+  "background": {
+    "service_worker": "background.js"
+  },
   "action": {
     "default_title": "Conversation Guard settings",
     "default_popup": "index.html"
