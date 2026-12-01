@@ -120,9 +120,13 @@ async function classifyWithJev(question, answer, key) {
 // Choose the /classify backend from the popup's model id; the key comes from the popup or .env.
 function pickBackend(payload) {
   const id = typeof payload.model === "string" ? payload.model : "";
-  const popupKey = typeof payload.apiKey === "string" && payload.apiKey.trim() ? payload.apiKey.trim() : "";
-  if (id.startsWith("typesafe/")) return { name: "Jev", model: id, key: popupKey || typesafeKey };
-  if (id.startsWith("gemini/")) return { name: "Gemini", model: id, geminiModel: id.slice("gemini/".length), key: popupKey || apiKey };
+  const popupKey = typeof payload.apiKey === "string" ? payload.apiKey.trim() : "";
+  if (id.startsWith("typesafe/")) {
+    return { name: "Jev", model: id, key: popupKey || typesafeKey };
+  }
+  if (id.startsWith("gemini/")) {
+    return { name: "Gemini", model: id, geminiModel: id.slice("gemini/".length), key: popupKey || apiKey };
+  }
   if (id) console.log(`Model ${id} is not wired up yet; using the server default.`);
   return typesafeKey
     ? { name: "Jev", model: jevModel, key: typesafeKey }
@@ -163,10 +167,12 @@ const server = http.createServer(async (request, response) => {
       ? await classifyWithJev(payload.question, payload.answer, backend.key)
       : await classifyAnswer(payload.question, payload.answer, backend.key, backend.geminiModel);
     const used = backend.name === "Jev" ? jevModel : backend.geminiModel;
-    console.log(`${new Date().toLocaleTimeString()} ${backend.name} ${used} (popup: ${backend.model}): ` +
-      `${classification.answersQuestion ? "answer, covered" : classification.isQuestion ? "no answer, shown" : "not a question, shown"}` +
-      (backend.name === "Jev" ? `, p=${classification.probability.toFixed(3)} (cut ${jevThreshold})` : "") +
-      `, ${Date.now() - started} ms`);
+    let outcome = "not a question, shown";
+    if (classification.answersQuestion) outcome = "answer, covered";
+    else if (classification.isQuestion) outcome = "no answer, shown";
+    if (backend.name === "Jev") outcome += `, p=${classification.probability.toFixed(3)} (cut ${jevThreshold})`;
+    const time = new Date().toLocaleTimeString();
+    console.log(`${time} ${backend.name} ${used} (popup: ${backend.model}): ${outcome}, ${Date.now() - started} ms`);
     writeJson(response, 200, classification, origin);
   } catch (error) {
     console.error("Classify request failed:", error);
@@ -177,5 +183,6 @@ const server = http.createServer(async (request, response) => {
 server.listen(port, "127.0.0.1", () => {
   console.log(`No Spoilers server listening on http://127.0.0.1:${port}`);
   console.log(`Env keys present: GEMINI_API_KEY=${Boolean(apiKey)}, TYPESAFE_API_KEY=${Boolean(typesafeKey)}`);
-  console.log(`The /classify backend follows the model chosen in the popup. Debug logging ${debug ? "on" : "off (DEBUG=1 to turn on)"}.`);
+  console.log("The /classify backend follows the model chosen in the popup.");
+  console.log(`Debug logging ${debug ? "on" : "off (DEBUG=1 to turn on)"}.`);
 });
