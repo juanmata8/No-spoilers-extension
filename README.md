@@ -1,23 +1,23 @@
-# ChatGPT conversation analysis
+# ChatGPT conversation analysis: A/B Testing
 
 ## Run the backend
 
 Node.js 18 or newer is required.
 
-In PowerShell, set the API key for the current terminal and start the server:
+Make sure to add an API key in either the .env var's or in the extension itself.
+
+To start the server, run either:
 
 ```powershell
-$env:GEMINI_API_KEY = "your-api-key"
-npm start
+npm startA
 ```
+or: 
 
-Alternatively if operating from a Mac OS
 ```powershell
-echo "GEMINI_API_KEY = your-api-key" >> .env
-npm start
+npm startB
 ```
 
-The backend listens on `http://127.0.0.1:3000` and keeps the API key on the server.
+The backend listens on `http://127.0.0.1:8010` and keeps the API key on the server.
 
 ## Load the extension
 
@@ -27,4 +27,4 @@ The backend listens on `http://127.0.0.1:3000` and keeps the API key on the serv
 4. Refresh the ChatGPT tab.
 5. Ask a question in ChatGPT and wait for the response to finish.
 
-The extension automatically sends each completed user question and following assistant answer to the local backend. Gemini decides whether the answer addresses the question. When it does, the answer is covered until **Yes** is pressed.
+The extension automatically sends each completed user question and following assistant answer to the backend at advanced-project-in-digital-media-02830. The selected model decides whether the answer addresses the question. When it does, the answer is covered until **Show** is pressed.
