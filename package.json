@@ -1,11 +1,13 @@
 {
-  "name": "chatgpt-conversation-analysis",
+  "name": "no-spoilers",
   "private": true,
   "version": "1.0.0",
-  "description": "Local backend for analysing ChatGPT conversations.",
+  "description": "No Spoilers: two front ends for A/B testing, sharing one local classification server.",
   "main": "server.js",
   "scripts": {
-    "start": "node --env-file=.env server.js"
+    "start": "node --env-file=.env server.js",
+    "startA": "node scripts/use-frontend.js A && node --env-file=.env server.js A",
+    "startB": "node scripts/use-frontend.js B && node --env-file=.env server.js B"
   },
   "engines": {
     "node": ">=20.6"

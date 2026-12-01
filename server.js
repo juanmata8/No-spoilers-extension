@@ -1,8 +1,30 @@
+// No Spoilers local server.
+//
+// The extension posts { question, answer, model, apiKey } to /classify. The actual
+// classification runs in the classifier repo (advanced-project-in-digital-media-02830),
+// through classifier_bridge.py, which loads that repo's optimised V5 judges.
+// This server starts the bridge, checks requests, and passes them on.
+
 const http = require("node:http");
+const path = require("node:path");
+const { spawn } = require("node:child_process");
+const readline = require("node:readline");
+
+// Which front end is loaded (npm run startA / startB pass it in), so the logs say which one made each check.
+const variant = process.argv[2] ? process.argv[2].toUpperCase() : "";
+const tag = variant ? `[${variant}] ` : "";
+const log = (...args) => console.log(tag + args.join(" "));
+const logError = (...args) => console.error(tag + args.join(" "));
 
 const port = Number(process.env.PORT || 3000);
-const apiKey = process.env.GEMINI_API_KEY;
-const model = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
+const bridgePort = Number(process.env.BRIDGE_PORT || 8010);
+const bridgeUrl = `http://127.0.0.1:${bridgePort}`;
+const classifierRepo = path.resolve(__dirname, process.env.CLASSIFIER_REPO || "../advanced-project-in-digital-media-02830");
+// Set START_BRIDGE=0 if you run classifier_bridge.py yourself.
+const startBridge = process.env.START_BRIDGE !== "0";
+// The extension gives up after 15s, so answer before that.
+const bridgeTimeout = 14000;
+
 const allowedOrigins = new Set([
   "https://chatgpt.com",
   "https://chat.openai.com"
@@ -12,6 +34,7 @@ function writeJson(response, statusCode, body, origin) {
   if (origin && allowedOrigins.has(origin)) {
     response.setHeader("Access-Control-Allow-Origin", origin);
   }
+  response.statusCode = statusCode;
   response.setHeader("Content-Type", "application/json; charset=utf-8");
   response.end(JSON.stringify(body));
 }
@@ -32,75 +55,66 @@ function readRequestBody(request) {
   });
 }
 
-function formatMessages(messages) {
-  return messages
-    .map((message, index) => `${index + 1}. ${message.role}: ${message.content}`)
-    .join("\n\n");
+// ---------------------------------------------------------------------------
+// The Python bridge into the classifier repo
+// ---------------------------------------------------------------------------
+
+let bridge = null;
+
+function launchBridge() {
+  const script = path.join(__dirname, "classifier_bridge.py");
+  // Drop empty variables: python-dotenv never overrides one that exists, so a blank
+  // GEMINI_API_KEY here would hide the key in the classifier repo's .env.
+  const env = Object.fromEntries(Object.entries(process.env).filter(([, value]) => value !== ""));
+  // `uv run --directory` uses the classifier repo's own environment (dspy etc.).
+  bridge = spawn("uv", ["run", "--directory", classifierRepo, "python", script], {
+    env: { ...env, NS_CLASSIFIER_REPO: classifierRepo, NS_BRIDGE_PORT: String(bridgePort) },
+    stdio: ["ignore", "pipe", "pipe"]
+  });
+  // Pass the bridge's output through, tagged with the front end.
+  readline.createInterface({ input: bridge.stdout }).on("line", (line) => log(line));
+  readline.createInterface({ input: bridge.stderr }).on("line", (line) => logError(line));
+  bridge.on("error", (error) => {
+    logError(`Could not start the classifier bridge (${error.message}). Is uv installed?`);
+    bridge = null;
+  });
+  bridge.on("exit", (code, signal) => {
+    if (bridge) logError(`The classifier bridge stopped (${signal || `exit code ${code}`}). Restart the server.`);
+    bridge = null;
+  });
 }
 
-async function askGemini(prompt, responseMimeType) {
-  console.log(`Sending request to Gemini model ${model}.`);
-  console.log("--- Message sent to Gemini ---");
-  console.log(prompt);
-  console.log("--- End message sent to Gemini ---");
+function stopBridge() {
+  const child = bridge;
+  bridge = null;
+  child?.kill();
+}
 
-  const response = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
-    {
-    body: JSON.stringify({
-      contents: [{
-        role: "user",
-        parts: [{
-          text: prompt
-        }]
-      }],
-      generationConfig: responseMimeType ? { responseMimeType } : undefined
-    }),
-    headers: {
-      "Content-Type": "application/json",
-      "x-goog-api-key": apiKey
-    },
-    method: "POST"
-    }
-  );
-
-  const data = await response.json();
-  if (!response.ok) {
-    console.error("Gemini API error:", data);
-    throw new Error(data.error?.message || "The Gemini API request failed.");
+async function askBridge(payload) {
+  let response;
+  try {
+    response = await fetch(`${bridgeUrl}/classify`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(bridgeTimeout)
+    });
+  } catch (error) {
+    const reason = error.name === "TimeoutError"
+      ? "The classifier took too long to answer."
+      : "The classifier is not running yet (it takes a few seconds to start).";
+    return { status: error.name === "TimeoutError" ? 504 : 503, body: { error: reason } };
   }
-
-  return data.candidates?.[0]?.content?.parts
-    ?.map((part) => part.text || "")
-    .join("") || "No analysis was returned.";
+  const body = await response.json().catch(() => ({ error: `Classifier error (${response.status}).` }));
+  return { status: response.status, body };
 }
 
-async function classifyAnswer(question, answer) {
-  const prompt = [
-    "Classify whether the user message is an actual question or explicit request that expects an answer.",
-    "Statements, opinions, compliments, greetings, personal preferences, and conversational remarks are not questions.",
-    "Only if the user message is an actual question or explicit request, decide whether the assistant directly answers it.",
-    "Example non-question: User: I like Poland. Assistant: Poland is a great country. Result: isQuestion=false, answersQuestion=false.",
-    "Example non-question: User: I also like Slovenia. Assistant: Slovenia is beautiful. Result: isQuestion=false, answersQuestion=false.",
-    "Example question: User: What is the capital of Poland? Assistant: Warsaw is the capital of Poland. Result: isQuestion=true, answersQuestion=true.",
-    "Return JSON only in exactly this shape: {\"isQuestion\":true,\"answersQuestion\":true}.",
-    "For a non-question, return {\"isQuestion\":false,\"answersQuestion\":false}.",
-    "For an unanswered question, return {\"isQuestion\":true,\"answersQuestion\":false}.",
-    "",
-    `User question: ${question}`,
-    `Assistant answer: ${answer}`
-  ].join("\n");
-  const responseText = await askGemini(prompt, "application/json");
-  const result = JSON.parse(responseText);
-  return {
-    answersQuestion: result.isQuestion === true && result.answersQuestion === true,
-    isQuestion: result.isQuestion === true
-  };
-}
+// ---------------------------------------------------------------------------
+// HTTP server
+// ---------------------------------------------------------------------------
 
 const server = http.createServer(async (request, response) => {
   const origin = request.headers.origin;
-  console.log(`${request.method} ${request.url} from ${origin || "unknown origin"}`);
   response.setHeader("Access-Control-Allow-Headers", "Content-Type");
   response.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
 
@@ -109,62 +123,49 @@ const server = http.createServer(async (request, response) => {
     return;
   }
 
-  if (request.method !== "POST" || !["/analyze", "/classify"].includes(request.url)) {
+  if (request.method !== "POST" || request.url !== "/classify") {
     writeJson(response, 404, { error: "Not found." }, origin);
     return;
   }
 
-  if (!apiKey) {
-    console.error("Cannot analyse request: GEMINI_API_KEY is not set in this server process.");
-    writeJson(response, 500, { error: "GEMINI_API_KEY is not configured on the server." }, origin);
+  let payload;
+  try {
+    payload = JSON.parse(await readRequestBody(request));
+  } catch (error) {
+    writeJson(response, 400, { error: "Body must be JSON." }, origin);
     return;
   }
 
-  try {
-    const payload = JSON.parse(await readRequestBody(request));
-    if (request.url === "/classify") {
-      if (typeof payload.question !== "string" || !payload.question.trim() ||
-          typeof payload.answer !== "string" || !payload.answer.trim()) {
-        writeJson(response, 400, { error: "Provide a question and an answer." }, origin);
-        return;
-      }
-
-      const classification = await classifyAnswer(payload.question, payload.answer);
-      console.log(`Gemini classification result: isQuestion=${classification.isQuestion}, answersQuestion=${classification.answersQuestion}.`);
-      writeJson(response, 200, classification, origin);
-      return;
-    }
-
-    const messages = payload.messages;
-    if (!Array.isArray(messages) || messages.length === 0 || messages.length > 200) {
-      console.error("Rejected analysis request: invalid message count.");
-      writeJson(response, 400, { error: "Provide between 1 and 200 messages." }, origin);
-      return;
-    }
-
-    const validMessages = messages.every((message) => (
-      message &&
-      (message.role === "user" || message.role === "assistant") &&
-      typeof message.content === "string" &&
-      message.content.length > 0 &&
-      message.content.length <= 100_000
-    ));
-    if (!validMessages) {
-      console.error("Rejected analysis request: invalid message content.");
-      writeJson(response, 400, { error: "Each message must have a valid role and content." }, origin);
-      return;
-    }
-
-    const analysis = await analyseConversation(messages);
-    console.log("Gemini analysis completed successfully.");
-    writeJson(response, 200, { analysis }, origin);
-  } catch (error) {
-    console.error("Analysis request failed:", error);
-    writeJson(response, 500, { error: error.message || "Unexpected server error." }, origin);
+  if (typeof payload.question !== "string" || !payload.question.trim() ||
+      typeof payload.answer !== "string" || !payload.answer.trim()) {
+    writeJson(response, 400, { error: "Provide a question and an answer." }, origin);
+    return;
   }
+
+  const { status, body } = await askBridge({
+    question: payload.question,
+    answer: payload.answer,
+    model: typeof payload.model === "string" ? payload.model : undefined,
+    apiKey: typeof payload.apiKey === "string" ? payload.apiKey : undefined
+  });
+  if (status !== 200) logError(`Classify failed (${status}): ${body.error}`);
+  writeJson(response, status, body, origin);
 });
 
 server.listen(port, "127.0.0.1", () => {
-  console.log(`Conversation analysis server listening on http://127.0.0.1:${port}`);
-  console.log(`Gemini API key configured: ${Boolean(apiKey)}; model: ${model}`);
+  log(`No Spoilers server listening on http://127.0.0.1:${port}`);
+  if (startBridge) {
+    log(`Starting the classifier bridge from ${classifierRepo}`);
+    launchBridge();
+  } else {
+    log(`Expecting the classifier bridge at ${bridgeUrl}`);
+  }
 });
+
+for (const signal of ["SIGINT", "SIGTERM"]) {
+  process.on(signal, () => {
+    stopBridge();
+    process.exit(0);
+  });
+}
+process.on("exit", stopBridge);

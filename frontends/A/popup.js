@@ -27,22 +27,21 @@ function save(values) {
   });
 }
 
-function buildCards() {
-  cards.innerHTML = models.map(model => `<article class="card${model.premium ? " premium" : ""}" data-id="${model.id}" role="radio" tabindex="0" aria-checked="false"><div class="card-top"><div><div class="name">${model.name}</div><div class="provider">${model.provider}</div><div class="identifier">${model.id}</div></div><div class="accuracy">${model.accuracy}%</div></div>${model.description ? `<div class="description">${model.description}</div>` : ""}<span class="badge">${model.free ? "FREE · own key" : "PREMIUM · $1 / 100 answers"}</span><div class="bar"><div class="fill" style="width:${model.accuracy}%"></div></div></article>`).join("");
+// The active model is shown as a plain card; the others are buttons that switch to them.
+function cardHtml(model, active) {
+  const classes = ["card", model.premium && "premium", active && "selected active"].filter(Boolean).join(" ");
+  const role = active ? "" : ` role="button" tabindex="0" aria-label="Use ${model.name}"`;
+  return `<article class="${classes}" data-id="${model.id}"${role}><div class="card-top"><div><div class="name">${model.name}</div><div class="provider">${model.provider}</div><div class="identifier">${model.id}</div></div><div class="accuracy">${model.accuracy}%</div></div>${model.description ? `<div class="description">${model.description}</div>` : ""}<span class="badge">${model.free ? "FREE · own key" : "PREMIUM · $1 / 100 answers"}</span><div class="bar"><div class="fill" style="width:${model.accuracy}%"></div></div></article>`;
 }
 
 function render() {
-  cards.querySelectorAll(".card").forEach(card => {
-    const isSelected = card.dataset.id === selected;
-    card.classList.toggle("selected", isSelected);
-    card.setAttribute("aria-checked", String(isSelected));
-  });
   const current = models.find(model => model.id === selected) || models[1];
-  document.getElementById("active-model").textContent = current.name;
+  document.getElementById("active-card").innerHTML = cardHtml(current, true);
+  cards.innerHTML = models.filter(model => model !== current).map(model => cardHtml(model, false)).join("");
   if (current.free) {
     config.classList.add("visible");
     document.getElementById("key-label").textContent = `${current.provider.split(" · ")[0]} API key`;
-    document.getElementById("configured").textContent = keys[current.id] ? "✓ API key configured" : "No API key configured";
+    document.getElementById("configured").textContent = keys[current.id] ? "✓ Your API key is saved" : "No key saved here, so the local server uses its own.";
     key.value = "";
   } else {
     config.classList.remove("visible");
@@ -80,8 +79,8 @@ cards.addEventListener("keydown", e => {
   select(card.dataset.id);
 });
 
-// Make the glow follow the mouse
-cards.addEventListener("pointermove", e => {
+// Make the glow follow the mouse, on the active card and the ones in the dropdown
+document.addEventListener("pointermove", e => {
   const card = e.target.closest(".card");
   if (!card) return;
   const r = card.getBoundingClientRect();
@@ -131,6 +130,5 @@ chrome.storage.local.get(["selectedModel", "apiKeys"], settings => {
   selected = settings.selectedModel || "gemini/gemini-flash-lite-latest";
   if (!models.some(m => m.id === selected)) selected = models[1].id;
   keys = settings.apiKeys || {};
-  buildCards();
   render();
 });
