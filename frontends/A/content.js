@@ -1,34 +1,18 @@
 (function () {
   "use strict";
 
-  // Page structure
-
-  // User turns: the current ChatGPT bubble, plus the older / logged-out role attributes.
   const userSelector = '[data-user-message-bubble], [data-message-author-role="user"], [data-message-role="user"]';
-  // Reply bodies: the markdown block where it exists, otherwise the whole assistant message.
   const replySelector = '[data-assistant-markdown], [data-message-author-role="assistant"], [data-message-role="assistant"]';
-  // Anything that says a reply is still being written. The stop button is the most reliable sign,
-  // but ChatGPT renames things often, so readyToCheck() also has a time limit.
   const streamingSelector = '[data-testid="stop-button"], button[aria-label^="Stop"], .result-streaming';
-  // Text inside a turn that is not part of what was said.
   const ignoredSelector = "[data-ns-ui], .sr-only, button, [data-markdown-copy=\"exclude\"]";
 
-  // ---------------------------------------------------------------------------
-  // Timing
-  // ---------------------------------------------------------------------------
+  const quietPeriod = 1500;
+  const streamingLimit = 10000; // check anyway if streaming markers never go away
+  const maxChecks = 4;
+  const requestLimit = 20000;
 
-  const quietPeriod = 1500;      // text must be unchanged this long before it is checked
-  const streamingLimit = 10000;  // after this long unchanged, ignore streaming markers
-  const maxChecks = 4;           // a reply whose text keeps changing is checked at most this often
-  const requestLimit = 20000;    // give up on the background worker after this long
-
-  // ---------------------------------------------------------------------------
-  // State
-  // ---------------------------------------------------------------------------
-
-  // ChatGPT (React) replaces reply elements while it renders, so what we know about each reply
-  // lives here, keyed by conversation and position, and the overlay is redrawn from it.
-  //   state: checking | covered | clear | offline | revealed | dismissed (marked not a spoiler)
+  // Keyed by page and position, since ChatGPT re-renders reply elements.
+  // state: checking | covered | clear | offline | revealed | dismissed
   const records = new Map();
   let nextRequestId = 1;
 
@@ -39,15 +23,9 @@
   style.textContent = `
     @property --ns-angle { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
 
-    /* Palette: calm blue-violet for focus while checking, warm amber to draw attention
-       when an answer is held back. Text and glass are mixed from the page's own text
-       colour (currentColor), so the card follows ChatGPT's light and dark themes. */
-
-    /* ---- the held-back reply: its content is removed, our card takes its place in the flow ---- */
     [data-ns-hide] { font-size: 0 !important; line-height: 0 !important; }
     [data-ns-hide] > :not([data-ns-ui]) { display: none !important; }
 
-    /* ---- card: light frosted glass with a thin moving edge ---- */
     .ns-card {
       position: relative; isolation: isolate;
       display: flex; flex-direction: column; align-items: center; gap: 14px;
@@ -62,12 +40,12 @@
     }
     .ns-card::before {
       content: ""; position: absolute; inset: -1px; z-index: -1; border-radius: inherit;
-      padding: 1.5px;                                  /* ring thickness */
+      padding: 1.5px;
       background: conic-gradient(from var(--ns-angle),
         transparent 0deg, var(--ns-ring-a) 40deg, var(--ns-ring-b) 90deg, transparent 140deg, transparent 360deg);
       -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
       -webkit-mask-composite: xor;
-      mask-composite: exclude;                         /* keep only the ring */
+      mask-composite: exclude;
       opacity: .8;
       animation: ns-spin 4s linear infinite;
       pointer-events: none;
@@ -76,13 +54,11 @@
     .ns-prompt   { --ns-ring-a: #ffd36b; --ns-ring-b: #ff9f43; }
     @keyframes ns-spin { to { --ns-angle: 360deg; } }
 
-    /* ---- header at the top ---- */
     .ns-header   { display: flex; flex-direction: column; align-items: center; gap: 4px; }
     .ns-title    { font: 650 16px/1.3 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
     .ns-subtitle { font: 400 13px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; opacity: .72; }
     .ns-status   { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; opacity: .85; }
 
-    /* ---- blurred "text lines" standing in for the hidden reply ---- */
     .ns-lines { display: flex; flex-direction: column; align-items: center; gap: 8px; width: 100%; }
     .ns-lines span {
       display: block; height: 9px; border-radius: 6px;
@@ -99,7 +75,6 @@
     }
     @keyframes ns-shimmer { to { background-position: -200% 0; } }
 
-    /* ---- loading dots ---- */
     .ns-dot { display: inline-block; animation: ns-bounce 1.2s infinite ease-in-out; }
     .ns-dot:nth-child(3) { animation-delay: .15s; }
     .ns-dot:nth-child(4) { animation-delay: .3s; }
@@ -108,7 +83,6 @@
       40%           { opacity: 1;   transform: translateY(-4px); }
     }
 
-    /* ---- buttons at the bottom ---- */
     .ns-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px; }
     .ns-btn {
       display: inline-flex; align-items: center; gap: 6px;
@@ -122,7 +96,6 @@
     .ns-btn:hover { background: color-mix(in srgb, currentColor 11%, transparent); }
     .ns-btn.ns-primary { background: rgba(111, 149, 255, .16); border-color: rgba(111, 149, 255, .38); }
     .ns-btn.ns-primary:hover { background: rgba(111, 149, 255, .26); }
-    /* "Show" is a real button, styled as plain text so it is the least inviting choice */
     .ns-link {
       display: inline-flex; align-items: center; gap: 5px;
       min-height: 34px; padding: 0 8px; border: 0; background: none; cursor: pointer;
@@ -138,7 +111,6 @@
       stroke-linecap: round; stroke-linejoin: round;
     }
 
-    /* ---- "not checked" notice: sits in the reply, does not cover it ---- */
     .ns-notice {
       display: inline-flex; align-items: center; gap: 6px;
       margin: 0 0 10px; padding: 4px 12px; border-radius: 999px;
@@ -148,7 +120,6 @@
     }
     .ns-notice .ns-icon { width: 14px; height: 14px; opacity: .8; }
 
-    /* ---- after "Show": a small bar above the reply with Hide again / Not a spoiler ---- */
     .ns-bar {
       display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px;
       margin: 0 0 10px;
@@ -163,17 +134,12 @@
     .ns-bar .ns-icon { width: 14px; height: 14px; }
     .ns-bar .ns-link { min-height: 28px; font-size: 12.5px; padding: 0 6px; }
 
-    /* ---- reduced motion ---- */
     @media (prefers-reduced-motion: reduce) {
       .ns-card::before, .ns-lines span, .ns-dot { animation: none; }
     }
     `;
   document.head.append(style);
 }
-
-  // ---------------------------------------------------------------------------
-  // Reading the page
-  // ---------------------------------------------------------------------------
 
   function cleanText(element) {
     const copy = element.cloneNode(true);
@@ -186,9 +152,7 @@
     return cleanText(userElement.querySelector("[data-user-message-copy]") || userElement);
   }
 
-  // Walks the page once, in document order, pairing each reply with the user turn before it.
-  // A reply element that contains another reply match (an assistant message wrapping its markdown)
-  // is skipped, so the innermost one is used.
+  // Pairs each innermost reply element with the user turn before it.
   function findReplies() {
     const replies = [];
     let lastUser = null;
@@ -206,10 +170,6 @@
     return Boolean(document.querySelector(streamingSelector));
   }
 
-  // ---------------------------------------------------------------------------
-  // Overlays
-  // ---------------------------------------------------------------------------
-
   const icons = {
     eye: '<path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/>',
     bulb: '<path d="M9 18h6"/><path d="M10 22h4"/>' +
@@ -221,14 +181,13 @@
     flag: '<path d="M5 21V4h11l-2 4 2 4H5"/>'
   };
 
-  // The chat box, so "Try first" can put the cursor there.
   const composerSelector = '#prompt-textarea, [contenteditable="true"][role="textbox"], textarea';
 
   function iconSvg(name) {
     return `<svg class="ns-icon" viewBox="0 0 24 24" aria-hidden="true">${icons[name]}</svg>`;
   }
 
-  // kind: "primary" | "secondary" (glass pills) or "link" (a button that reads as plain text)
+  // kind: "primary" | "secondary" | "link"
   function makeButton(iconName, label, kind, onClick) {
     const button = document.createElement("button");
     button.type = "button";
@@ -248,7 +207,6 @@
     return element;
   }
 
-  // Three blurred bars where the reply would be.
   function blurredLines() {
     const lines = el("div", "ns-lines");
     lines.setAttribute("aria-hidden", "true");
@@ -309,8 +267,6 @@
     return notice;
   }
 
-  // Shown above a reply the student chose to see. "Not a spoiler" is only offered here,
-  // because nobody can judge a reply they have not read.
   function buildRevealedBar(record) {
     const bar = el("div", "ns-bar");
     bar.setAttribute("role", "group");
@@ -339,7 +295,6 @@
     return bar;
   }
 
-  // What should be drawn on a reply in a given state. `hides` cards replace the reply's content.
   function overlayFor(record) {
     switch (record.state) {
       case "checking": return { id: "checking", hides: true, build: buildLoading };
@@ -355,9 +310,6 @@
     }
   }
 
-  // Makes the reply element show exactly what its record says, touching the DOM only when it differs.
-  // A hidden reply keeps its element (ChatGPT still streams into it) but its children are not displayed,
-  // so the card sits in the conversation like a normal part of the page.
   function draw(element, record) {
     const wanted = overlayFor(record);
     if (wanted?.hides) {
@@ -381,11 +333,7 @@
     scan();
   }
 
-  // ---------------------------------------------------------------------------
-  // Talking to the backend (through background.js)
-  // ---------------------------------------------------------------------------
-
-  // Resolves with { verdict } or { error, offline }. Never rejects.
+  // Resolves with { verdict } or { error, offline }; never rejects.
   function requestVerdict(question, answer) {
     return new Promise((resolve) => {
       let done = false;
@@ -397,7 +345,7 @@
       };
       const timer = setTimeout(() => finish({ error: "The extension did not answer in time.", offline: true }), requestLimit);
 
-      // The first message can fail if the background worker was asleep or just reloaded; try once more.
+      // Retry once in case the service worker was asleep.
       const send = (attempt) => {
         try {
           chrome.runtime.sendMessage({ type: "ns-check-reply", question, answer }, (reply) => {
@@ -409,7 +357,6 @@
             finish(failure ? { error: failure.message, offline: true } : reply || { error: "Empty reply.", offline: true });
           });
         } catch (error) {
-          // "Extension context invalidated" after the extension is reloaded: the page needs a refresh.
           finish({ error: error.message, offline: true });
         }
       };
@@ -425,7 +372,6 @@
     console.info("[No Spoilers] Checking reply", `(check ${record.checks}, ${sentText.length} characters)`);
 
     requestVerdict(question, sentText).then((result) => {
-      // A newer check, or a change to the text, makes this answer out of date.
       if (record.pendingId !== id) return;
       record.pendingId = null;
       if (record.text !== sentText || record.state !== "checking") return;
@@ -449,10 +395,6 @@
     return !isStreaming() || quietFor >= streamingLimit;
   }
 
-  // ---------------------------------------------------------------------------
-  // Main loop
-  // ---------------------------------------------------------------------------
-
   function scan() {
     const current = new Set();
 
@@ -463,7 +405,6 @@
       let record = records.get(key);
 
       if (!record) {
-        // Every new reply starts hidden, so streamed text never shows before it is checked.
         record = { raw, text: cleanText(element), changedAt: Date.now(), state: "checking", checks: 0, hinted: false, trying: false, pendingId: null };
         records.set(key, record);
       } else if (record.raw !== raw) {
@@ -472,8 +413,6 @@
         if (text !== record.text) {
           record.text = text;
           record.changedAt = Date.now();
-          // New text needs a new verdict, unless the student already chose to see it
-          // or the page keeps changing it and we have checked enough times.
           if (!["revealed", "dismissed"].includes(record.state) && record.checks < maxChecks) {
             record.state = "checking";
             record.pendingId = null;
@@ -485,7 +424,6 @@
       if (readyToCheck(record)) checkReply(record, questionText(user));
     });
 
-    // Remove overlays left on elements that are no longer replies (e.g. a wrapper that now has markdown inside).
     document.querySelectorAll("[data-ns-ui]").forEach((ui) => {
       if (ui.parentElement && !current.has(ui.parentElement)) ui.remove();
     });
@@ -494,7 +432,6 @@
     });
   }
 
-  // Page changes arrive in bursts while ChatGPT streams; group them into one scan.
   let scanQueued = false;
   function queueScan() {
     if (scanQueued) return;
@@ -512,6 +449,6 @@
     characterData: true,
     subtree: true
   });
-  // Also scan on a timer, so a reply that has gone quiet gets checked without needing another page change.
+  // The timer catches replies that have gone quiet without further mutations.
   setInterval(scan, 500);
 })();

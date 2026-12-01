@@ -1,16 +1,11 @@
-// No Spoilers local server.
-//
-// The extension posts { question, answer, model, apiKey } to /classify. The actual
-// classification runs in the classifier repo (advanced-project-in-digital-media-02830),
-// through classifier_bridge.py, which loads that repo's optimised V5 judges.
-// This server starts the bridge, checks requests, and passes them on.
+// Forwards /classify requests from the extension to classifier_bridge.py.
 
 const http = require("node:http");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
 const readline = require("node:readline");
 
-// Which front end is loaded (npm run startA / startB pass it in), so the logs say which one made each check.
+// "A" or "B", passed by npm run startA / startB, to tag log lines.
 const variant = process.argv[2] ? process.argv[2].toUpperCase() : "";
 const tag = variant ? `[${variant}] ` : "";
 const log = (...args) => console.log(tag + args.join(" "));
@@ -20,10 +15,8 @@ const port = Number(process.env.PORT || 3000);
 const bridgePort = Number(process.env.BRIDGE_PORT || 8010);
 const bridgeUrl = `http://127.0.0.1:${bridgePort}`;
 const classifierRepo = path.resolve(__dirname, process.env.CLASSIFIER_REPO || "../advanced-project-in-digital-media-02830");
-// Set START_BRIDGE=0 if you run classifier_bridge.py yourself.
 const startBridge = process.env.START_BRIDGE !== "0";
-// The extension gives up after 15s, so answer before that.
-const bridgeTimeout = 14000;
+const bridgeTimeout = 14000; // under the extension's 15s timeout
 
 const allowedOrigins = new Set([
   "https://chatgpt.com",
@@ -55,23 +48,16 @@ function readRequestBody(request) {
   });
 }
 
-// ---------------------------------------------------------------------------
-// The Python bridge into the classifier repo
-// ---------------------------------------------------------------------------
-
 let bridge = null;
 
 function launchBridge() {
   const script = path.join(__dirname, "classifier_bridge.py");
-  // Drop empty variables: python-dotenv never overrides one that exists, so a blank
-  // GEMINI_API_KEY here would hide the key in the classifier repo's .env.
+  // Empty vars would block the classifier repo's .env values (dotenv doesn't override).
   const env = Object.fromEntries(Object.entries(process.env).filter(([, value]) => value !== ""));
-  // `uv run --directory` uses the classifier repo's own environment (dspy etc.).
   bridge = spawn("uv", ["run", "--directory", classifierRepo, "python", script], {
     env: { ...env, NS_CLASSIFIER_REPO: classifierRepo, NS_BRIDGE_PORT: String(bridgePort) },
     stdio: ["ignore", "pipe", "pipe"]
   });
-  // Pass the bridge's output through, tagged with the front end.
   readline.createInterface({ input: bridge.stdout }).on("line", (line) => log(line));
   readline.createInterface({ input: bridge.stderr }).on("line", (line) => logError(line));
   bridge.on("error", (error) => {
@@ -108,10 +94,6 @@ async function askBridge(payload) {
   const body = await response.json().catch(() => ({ error: `Classifier error (${response.status}).` }));
   return { status: response.status, body };
 }
-
-// ---------------------------------------------------------------------------
-// HTTP server
-// ---------------------------------------------------------------------------
 
 const server = http.createServer(async (request, response) => {
   const origin = request.headers.origin;

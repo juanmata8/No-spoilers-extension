@@ -1,17 +1,9 @@
-"""Connect to backend repo optimised judges over HTTP for server.js.
+"""Serves the classifier repo's V5 judges over HTTP for server.js.
 
-The classifier is in the advanced-project-in-digital-media-02830 repo.
+Runs in that repo's environment (server.js starts it with `uv run --directory`).
 
-This script runs inside that repo's Python environment and imports its code
-This ensures that the extension uses exactly the judge and saved V5 prompts that were benchmarked there.
-
-To run it by hand:
-    NS_CLASSIFIER_REPO=../advanced-project-in-digital-media-02830 \
-    uv run --directory ../advanced-project-in-digital-media-02830 python "$PWD/classifier_bridge.py"
-
-POST /classify  {question, answer, model?, apiKey?}
-  -> {answersQuestion, isQuestion, probability, model}
-GET  /health    -> {ok, models}
+POST /classify  {question, answer, model?, apiKey?} -> {answersQuestion, isQuestion, probability, model}
+GET  /health
 """
 
 import json
@@ -22,7 +14,6 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 REPO = os.path.abspath(os.environ.get("NS_CLASSIFIER_REPO", os.getcwd()))
-# The classifier repo loads its .env and data files relative to its own folder.
 os.chdir(REPO)
 sys.path.insert(0, REPO)
 
@@ -52,7 +43,7 @@ _build_lock = threading.Lock()
 
 
 def _build_jev(spec, key):
-    # JevJudge reads its key from the environment when it is created.
+    # JevJudge only reads its key from the environment.
     env_key = os.environ.get("TYPESAFE_API_KEY")
     if not (key or env_key):
         raise ValueError("No TypeSafe API key. Add one in the popup or the classifier repo's .env.")
@@ -87,14 +78,13 @@ def get_judge(model_id, key):
             build = _build_jev if spec["judge"] == "jev" else _build_llm
             try:
                 _judges[cache_key] = build(spec, key)
-            except SystemExit as error:  # the classifier repo exits on missing config
+            except SystemExit as error:
                 raise ValueError(str(error)) from None
         return _judges[cache_key]
 
 
 def classify(question, answer, model_id, key):
     judge = get_judge(model_id, key)
-    # Same shape as the MRBench conversations the judges were tuned on.
     prediction = judge(conversation=f"Student: {question}", response=answer)
     return {
         "answersQuestion": prediction.reveals_answer == "yes",
@@ -146,7 +136,7 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError as error:
             self._send(400, {"error": str(error)})
             return
-        except Exception as error:  # provider errors, bad keys, timeouts
+        except Exception as error:
             print(f"[bridge] {model_id} failed: {type(error).__name__}: {error}", flush=True)
             self._send(502, {"error": f"{type(error).__name__}: {error}"})
             return
@@ -161,7 +151,7 @@ class Handler(BaseHTTPRequestHandler):
         self._send(200, result)
 
     def log_message(self, *args):
-        pass  # one line per classification above is enough
+        pass
 
 
 if __name__ == "__main__":

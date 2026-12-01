@@ -27,7 +27,6 @@ function save(values) {
   });
 }
 
-// The active model is shown as a plain card; the others are buttons that switch to them.
 function cardHtml(model, active) {
   const classes = ["card", model.premium && "premium", active && "selected active"].filter(Boolean).join(" ");
   const role = active ? "" : ` role="button" tabindex="0" aria-label="Use ${model.name}"`;
@@ -79,7 +78,7 @@ cards.addEventListener("keydown", e => {
   select(card.dataset.id);
 });
 
-// Make the glow follow the mouse, on the active card and the ones in the dropdown
+// Make the glow follow the mouse
 document.addEventListener("pointermove", e => {
   const card = e.target.closest(".card");
   if (!card) return;

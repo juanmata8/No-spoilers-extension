@@ -1,6 +1,4 @@
-// Puts one front end into extension/, the folder Chrome loads.
-//   node scripts/use-frontend.js A   (or B)
-// After switching, press reload on the extension in chrome://extensions and refresh ChatGPT.
+// Copies frontends/<A|B> into extension/, the folder Chrome loads.
 
 const fs = require("node:fs");
 const path = require("node:path");
@@ -17,7 +15,7 @@ if (!variant || !fs.existsSync(path.join(source, "manifest.json"))) {
 }
 
 fs.rmSync(target, { recursive: true, force: true });
-// Chrome refuses a folder containing names that start with "_" (e.g. __pycache__); skip those and dotfiles.
+// Chrome rejects files starting with "_".
 fs.cpSync(source, target, {
   recursive: true,
   filter: (file) => !/^[_.]/.test(path.basename(file)) || file === source
