@@ -1,13 +1,13 @@
 {
-  "name": "chatgpt-conversation-analysis",
+  "name": "no-spoilers-server",
   "private": true,
   "version": "1.0.0",
-  "description": "Local backend for analysing ChatGPT conversations.",
+  "description": "Local server that checks whether a ChatGPT reply gives away the answer.",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js"
+    "start": "node --env-file=.env server.js"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=20.6"
   }
 }

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
-  "name": "ChatGPT Conversation Guard",
-  "description": "Checks ChatGPT answers and asks before revealing them.",
+  "name": "No Spoilers",
+  "description": "Holds back ChatGPT replies that give away the answer, so the student can try first.",
   "version": "1.0.0",
   "host_permissions": [
     "https://chatgpt.com/*",
@@ -15,8 +15,8 @@
     "service_worker": "background.js"
   },
   "action": {
-    "default_title": "Conversation Guard settings",
-    "default_popup": "index.html"
+    "default_title": "No Spoilers",
+    "default_popup": "popup.html"
   },
   "content_scripts": [
     {
