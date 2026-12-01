@@ -1,173 +1,254 @@
 (function () {
   "use strict";
 
-  const userSelector = '[data-message-author-role="user"], [data-message-role="user"]';
-  const answerClassificationAttribute = "data-answer-classification";
-  const answerRevealedAttribute = "data-answer-revealed";
-  const answerBannerAttribute = "data-answer-banner";
-  const provisionalBannerAttribute = "data-provisional-answer-banner";
-  const classificationTimers = new WeakMap();
-  const classificationTimeouts = new WeakMap();
+  // Option A: the held-back reply is hidden by CSS (content.css) and a card takes its place.
+  const stateAttribute = "data-ns-state"; // checking | covered | shown | false | unchecked | ok
+  const icons = {
+    shield: '<path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z"/>',
+    bulb: '<path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-4 10.5c.7.7 1 1.5 1 2.5h6c0-1 .3-1.8 1-2.5A6 6 0 0 0 12 3z"/>',
+    pencil: '<path d="M4 20h4L19 9l-4-4L4 16z"/>',
+    eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+    undo: '<path d="M9 14L4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/>',
+    flag: '<path d="M5 21V4h11l-2 4 2 4H5"/>'
+  };
 
-  function getMessageText(message) {
-    const contentSelector = message.matches(userSelector)
-      ? "[data-user-message-copy]"
-      : "[data-assistant-markdown]";
-    const content = message.querySelector(contentSelector) || message;
-    const copy = content.cloneNode(true);
-    copy.querySelectorAll(`[role="alertdialog"]`)
-      .forEach((element) => element.remove());
-    return copy.textContent.trim();
+  // ChatGPT gives replies no id or role, so we find the hidden heading of each user turn
+  // and treat everything after it as the reply.
+  const userHead = 'h4[data-conversation-role="user"]';
+  const userBubble = "[data-user-message-bubble]";
+  // Fallback: the logged-out site (li[data-message-role]) and the older one ([data-message-author-role]).
+  const legacyMessage = "[data-message-author-role], [data-message-role]";
+  const busySelector = '[data-response-starting], .result-streaming, [aria-busy="true"]'; // "Thinking" slot and old streaming marks
+  const stopSelector = '[data-testid="stop-button"], button[aria-label^="Stop"]'; // unverified on the live site, hence the 8s cap in scan()
+  const noise = '[data-ns-ui], [data-response-starting], h4[data-conversation-role], .sr-only, button, [role="status"], [data-markdown-copy="exclude"]';
+
+  function textOf(nodes, preferred) {
+    return nodes.map((node) => {
+      const copy = (node.querySelector(preferred) || node).cloneNode(true);
+      if (copy.matches(noise)) return "";
+      copy.querySelectorAll(noise).forEach((element) => element.remove());
+      return copy.textContent.trim();
+    }).filter(Boolean).join("\n");
   }
 
-  function revealAnswer(message, banner) {
-    message.setAttribute(answerRevealedAttribute, "true");
-    banner.remove();
-    message.style.position = "";
-  }
-
-  function removeAnswerBanner(message) {
-    const content = message.querySelector("[data-assistant-markdown]") || message;
-    content.querySelector(`[${answerBannerAttribute}]`)?.remove();
-    content.querySelector(`[${provisionalBannerAttribute}]`)?.remove();
-    content.style.position = "";
-  }
-
-  function addProvisionalBanner(message) {
-    const content = message.querySelector("[data-assistant-markdown]") || message;
-    if (content.hasAttribute(answerRevealedAttribute) || content.querySelector(`[${answerBannerAttribute}], [${provisionalBannerAttribute}]`)) {
-      return;
+  // Elements after a user turn, up to the next user turn: thinking slot, reply, action bar.
+  function replyParts(turn) {
+    const parts = [];
+    for (let node = turn.nextElementSibling; node && !node.matches(`${userHead}, ${userBubble}`) && !node.querySelector(`${userHead}, ${userBubble}`); node = node.nextElementSibling) {
+      if (!node.hasAttribute("data-ns-ui")) parts.push(node);
     }
-
-    const banner = document.createElement("div");
-    banner.setAttribute(provisionalBannerAttribute, "true");
-    banner.style.cssText = "align-items:center;background:linear-gradient(135deg,#eef4ff,#f7faff);border:1px solid #8eacff;border-radius:12px;box-shadow:0 8px 24px rgba(48,83,170,.2);color:#243b72;display:flex;font:600 13px system-ui;gap:10px;justify-content:center;inset:8px;padding:16px;position:absolute;text-align:center;z-index:20;";
-    banner.innerHTML = '<span style="font-size:20px">✦</span><span>Checking this response to support your learning…</span>';
-    content.style.position = "relative";
-    content.append(banner);
+    return parts;
   }
 
-  function addAnswerBanner(message) {
-    const content = message.querySelector("[data-assistant-markdown]") || message;
-    if (content.hasAttribute(answerRevealedAttribute) || content.querySelector(`[${answerBannerAttribute}]`)) {
-      return;
-    }
-
-    content.querySelector(`[${provisionalBannerAttribute}]`)?.remove();
-
-    const banner = document.createElement("div");
-    banner.setAttribute("role", "alertdialog");
-    banner.setAttribute(answerBannerAttribute, "true");
-    banner.style.cssText = "align-items:center;background:linear-gradient(135deg,#fff8e6,#fffdf7);border:1px solid #e6b84d;border-radius:12px;box-shadow:0 8px 24px rgba(170,119,24,.2);color:#624916;display:flex;flex-wrap:wrap;gap:10px;justify-content:center;inset:8px;padding:16px;position:absolute;text-align:center;z-index:20;";
-
-    const text = document.createElement("span");
-    text.textContent = "The answer is being provided: do you want to see it?";
-
-    const yesButton = document.createElement("button");
-    yesButton.type = "button";
-    yesButton.textContent = "Yes";
-    yesButton.addEventListener("click", () => revealAnswer(content, banner));
-
-    const noButton = document.createElement("button");
-    noButton.type = "button";
-    noButton.textContent = "No";
-    noButton.addEventListener("click", () => {
-      text.textContent = "Else prompt something else and continue learning.";
-      yesButton.remove();
-      noButton.remove();
+  // -> [{ key, question, parts }], one per question that has something after it.
+  function findPairs() {
+    const pairs = [];
+    const seen = {};
+    document.querySelectorAll(userHead).forEach((head) => {
+      // The turn is the heading's wrapper, or the first ancestor that has the reply as a sibling.
+      let turn = head.parentElement;
+      const atTop = (node) => !node.parentElement || node.parentElement.matches("[data-thread-user-message-navigation-content], main, body");
+      while (!atTop(turn) && !replyParts(turn).length) turn = turn.parentElement;
+      const question = textOf([turn], userBubble);
+      seen[question] = (seen[question] || 0) + 1;
+      const parts = replyParts(turn);
+      if (parts.length) pairs.push({ key: `${question}#${seen[question]}`, question, parts });
     });
+    if (pairs.length || document.querySelector(userHead)) return pairs;
 
-    banner.append(text, yesButton, noButton);
-    content.style.position = "relative";
-    content.append(banner);
+    const roleOf = (node) => node.getAttribute("data-message-author-role") || node.getAttribute("data-message-role");
+    const turns = Array.from(document.querySelectorAll(legacyMessage));
+    turns.forEach((message, index) => {
+      if (roleOf(message) !== "assistant") return;
+      const question = turns.slice(0, index).reverse().find((turn) => roleOf(turn) === "user");
+      if (question) pairs.push({ key: message.getAttribute("data-message-id") || message.id || String(index), question: textOf([question], "[data-user-message-copy]"), parts: [message] });
+    });
+    return pairs;
   }
 
-  function classifyAnswer(question, answer, message) {
-    message.setAttribute(answerClassificationAttribute, "pending");
-    console.log("[Answer classification] Sending question and answer to the local server.");
+  const log = (...args) => console.log("[No Spoilers]", ...args);
+  // What we know about each reply, kept here because React keeps replacing the DOM nodes.
+  const verdicts = new Map();
+
+  function el(tag, className, ...kids) {
+    const element = document.createElement(tag);
+    if (className) element.className = className;
+    kids.forEach((kid) => kid && element.append(kid));
+    return element;
+  }
+
+  function icon(name) {
+    const span = el("span", "ns-icon");
+    span.innerHTML = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name]}</svg>`;
+    return span;
+  }
+
+  function button(label, iconName, kind, onClick) {
+    const element = el("button", `ns-btn ns-${kind}`, icon(iconName), label);
+    element.type = "button";
+    element.addEventListener("click", onClick);
+    return element;
+  }
+
+  const composerSelector = '#prompt-textarea, [contenteditable="true"][role="textbox"], form[data-chatgpt-composer] [contenteditable="true"], textarea';
+
+  // Types into the host's own composer and sends, so the hint request is a normal chat message.
+  function sendToChat(text) {
+    const box = document.querySelector(composerSelector);
+    if (!box) return;
+    box.focus();
+    if (box.tagName === "TEXTAREA") {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(box, text);
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+    } else {
+      document.execCommand("insertText", false, text);
+    }
+    // Click send, or press Enter if we can't find the button.
+    setTimeout(() => {
+      const send = document.querySelector('[data-testid="send-button"], button[aria-label*="Send"]');
+      if (send) send.click();
+      else box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true }));
+    }, 150);
+  }
+
+  function buildUi(rec) {
+    const set = (changes) => { Object.assign(rec, changes); scan(); };
+    if (rec.state === "checking") return el("div", "ns-checking", icon("shield"), "Checking this reply…");
+    if (rec.state === "unchecked") return el("div", "ns-mark", icon("shield"), el("span", "ns-mark-label", "Not checked: No Spoilers server is offline"));
+    if (rec.state === "false") return el("div", "ns-mark", icon("flag"), el("span", "ns-mark-label", "Marked not a spoiler"));
+    // "Not a spoiler" only appears once the reply is open: nobody can judge a reply they have not seen.
+    if (rec.state === "shown") {
+      return el("div", "ns-mark", icon("eye"), el("span", "ns-mark-label", "Shown"),
+        button("Hide again", "undo", "quiet", () => set({ state: "covered" })),
+        button("Not a spoiler", "flag", "quiet", () => {
+          console.log("[No Spoilers] Marked not a spoiler:", rec.answer.slice(0, 120));
+          set({ state: "false" });
+        }));
+    }
+    if (rec.state !== "covered") return null;
+    const card = el("section", "ns-card",
+      el("div", "ns-title", icon("shield"), "This reply gives the answer"),
+      el("p", "ns-sub", rec.note || (rec.hinted ? "Your hint is on its way below." : "Held back so you can try it yourself first. Open it whenever you like.")),
+      el("div", "ns-lines", el("span"), el("span")),
+      el("div", "ns-actions",
+        rec.hinted ? null : button("Hint instead", "bulb", "primary", () => {
+          sendToChat("Can you give me a hint instead of the answer? I want to work it out myself.");
+          set({ hinted: true, note: "" });
+        }),
+        button("Try first", "pencil", rec.hinted ? "primary" : "secondary", () => {
+          set({ note: "Take your time. Type your answer in the box below." });
+          document.querySelector(composerSelector)?.focus();
+        }),
+        button("Show", "eye", "quiet", () => set({ state: "shown", note: "" }))));
+    card.setAttribute("role", "group");
+    card.setAttribute("aria-label", "No Spoilers: reply held back");
+    return card;
+  }
+
+  // Stamps the state on every part (content.css hides checking/covered) and keeps one card before the first part.
+  // The card is a sibling, not a child, so React re-rendering the reply cannot drop or clip it; if it does go, the next scan puts it back.
+  function render(parts, rec) {
+    const signature = [rec.state, rec.note || "", rec.hinted ? "hinted" : ""].join("|");
+    parts.forEach((part) => { if (part.getAttribute(stateAttribute) !== rec.state) part.setAttribute(stateAttribute, rec.state); });
+    const before = parts[0].previousElementSibling;
+    const current = before?.hasAttribute("data-ns-ui") ? before : null;
+    if (current ? current.getAttribute("data-ns-ui") === signature : !["checking", "covered", "shown", "false", "unchecked"].includes(rec.state)) return;
+    current?.remove();
+    const ui = buildUi(rec);
+    if (ui) {
+      ui.setAttribute("data-ns-ui", signature);
+      parts[0].before(ui);
+    }
+    if (rec.logged !== signature) log("rendered", rec.state);
+    rec.logged = signature;
+  }
+
+  function classifyAnswer(question, answer, rec, key) {
+    log("checking reply, length", answer.length);
     const controller = new AbortController();
-    classificationTimeouts.set(message, setTimeout(() => controller.abort(), 15000));
-    fetch("http://127.0.0.1:3000/classify", {
-      body: JSON.stringify({ question, answer }),
-      headers: { "Content-Type": "application/json" },
-      method: "POST",
-      signal: controller.signal
+    const timeout = setTimeout(() => controller.abort(), 15000);
+    // Storage failure must not break classification: send without model/key.
+    new Promise((resolve) => {
+      try {
+        chrome.storage.local.get(["selectedModel", "apiKeys"], (stored) => resolve(chrome.runtime.lastError ? {} : stored || {}));
+      } catch (error) {
+        resolve({});
+      }
     })
-      .then((response) => {
-        return response.json().then((data) => {
-          if (!response.ok) {
-            throw new Error(data.error || `Classification request failed (${response.status})`);
-          }
-          return data;
+      .then((stored) => {
+        // Default must match the popup default.
+        const model = typeof stored.selectedModel === "string" && stored.selectedModel ? stored.selectedModel : "gemini/gemini-flash-lite-latest";
+        const apiKey = stored.apiKeys && typeof stored.apiKeys[model] === "string" && stored.apiKeys[model] ? stored.apiKeys[model] : undefined;
+        return new Promise((resolve, reject) => {
+          const abort = () => reject(new DOMException("Timed out", "AbortError"));
+          if (controller.signal.aborted) return abort();
+          controller.signal.addEventListener("abort", abort, { once: true });
+          const send = (retry) => chrome.runtime.sendMessage({ type: "ns-classify", payload: { question, answer, model, apiKey } }, (reply) => {
+            if (chrome.runtime.lastError && retry) return setTimeout(() => send(false), 300); // sleeping worker
+            if (chrome.runtime.lastError || !reply || reply.error) reject(new Error(chrome.runtime.lastError?.message || reply?.error || "No reply"));
+            else resolve(reply);
+          });
+          send(true);
         });
       })
+      .then((reply) => {
+        if (!reply.ok) throw new Error(reply.data?.error || `Classification request failed (${reply.status})`);
+        return reply.data;
+      })
       .then((data) => {
-        clearTimeout(classificationTimeouts.get(message));
-        classificationTimeouts.delete(message);
-        message.setAttribute(answerClassificationAttribute, data.answersQuestion ? "yes" : "no");
-        if (data.answersQuestion) {
-          addAnswerBanner(message);
-        } else {
-          removeAnswerBanner(message);
-        }
+        clearTimeout(timeout);
+        if (verdicts.get(key) !== rec) return; // the reply changed while we were checking; the newer check decides
+        log("got result: answersQuestion =", data.answersQuestion);
+        rec.verdict = data.answersQuestion ? "yes" : "no";
+        rec.state = data.answersQuestion ? "covered" : "ok";
+        scan();
       })
       .catch((error) => {
-        clearTimeout(classificationTimeouts.get(message));
-        classificationTimeouts.delete(message);
-        message.setAttribute(answerClassificationAttribute, "unavailable");
-        removeAnswerBanner(message);
-        if (error.name !== "AbortError") {
-          console.info("[Answer classification] Local analysis server is unavailable; the answer was left visible.");
-        }
+        clearTimeout(timeout);
+        if (verdicts.get(key) !== rec) return;
+        rec.verdict = "unavailable";
+        rec.state = "unchecked";
+        scan();
+        console.warn("[No Spoilers] classification failed, reply left visible:", error.name, error.message);
       });
   }
 
-  function scheduleAnswerClassification(question, message) {
-    if (message.hasAttribute(answerClassificationAttribute)) {
-      return;
-    }
-
-    clearTimeout(classificationTimers.get(message));
-    classificationTimers.set(message, setTimeout(() => {
-      classificationTimers.delete(message);
-      if (!message.isConnected || message.hasAttribute(answerClassificationAttribute)) {
-        return;
+  // Every reply is hidden as soon as it appears ("checking"), so streamed tokens never show the answer.
+  // It is classified once its text has been unchanged for 1.5s and nothing says it is still streaming
+  // (after 8s unchanged we stop trusting those marks). If the text changes later, it is checked again.
+  function scan() {
+    const stale = new Set(document.querySelectorAll(`[${stateAttribute}]`));
+    const stopping = !!document.querySelector(stopSelector);
+    findPairs().forEach(({ key, question, parts }) => {
+      const busy = parts.some((part) => part.matches(busySelector) || part.querySelector(busySelector));
+      const raw = parts.map((part) => part.textContent.length).join();
+      let rec = verdicts.get(key);
+      if (!rec || rec.raw !== raw) {
+        const answer = textOf(parts, "[data-assistant-markdown], .markdown");
+        if (!rec || rec.answer !== answer) {
+          if (!rec && !answer && !busy) return; // nothing of a reply yet
+          if (!rec) log("matched assistant turn", key.slice(0, 60));
+          const decided = rec && ["shown", "false"].includes(rec.state); // the user's own choice outlives a text change
+          const checks = rec?.sent ? (rec.checks || 0) + 1 : rec?.checks || 0;
+          // Re-check a reply at most 3 times, in case the page keeps changing its text.
+          rec = decided || checks > 3 ? Object.assign(rec, { answer }) : { answer, since: Date.now(), state: "checking", checks, hinted: rec?.hinted };
+          verdicts.set(key, rec);
+        }
+        rec.raw = raw;
       }
-
-      const answer = getMessageText(message);
-      if (answer) {
-        classifyAnswer(getMessageText(question), answer, message);
+      parts.forEach((part) => stale.delete(part));
+      render(parts, rec);
+      const quiet = Date.now() - rec.since;
+      if (!rec.sent && rec.answer && quiet >= 1500 && (!(busy || stopping) || quiet >= 8000)) {
+        rec.sent = true;
+        classifyAnswer(question, rec.answer, rec, key);
       }
-    }, 500));
-  }
-
-  function scanCompletedAnswerPairs() {
-    const turns = Array.from(document.querySelectorAll("[data-message-role]"));
-    turns.forEach((message, index) => {
-      if (message.getAttribute("data-message-role") !== "assistant" ||
-          message.hasAttribute(answerRevealedAttribute)) {
-        return;
-      }
-
-      const question = turns[index - 1];
-      if (!question || question.getAttribute("data-message-role") !== "user") {
-        return;
-      }
-
-      addProvisionalBanner(message);
-      scheduleAnswerClassification(question, message);
     });
+    stale.forEach((node) => node.removeAttribute(stateAttribute));
+    document.querySelectorAll("[data-ns-ui]").forEach((ui) => { if (!ui.nextElementSibling?.hasAttribute(stateAttribute)) ui.remove(); });
   }
 
-  scanCompletedAnswerPairs();
-
-  const observer = new MutationObserver((mutations) => {
-    scanCompletedAnswerPairs();
-  });
-
-  observer.observe(document.documentElement, {
-    childList: true,
-    characterData: true,
-    subtree: true
-  });
+  scan();
+  setInterval(scan, 500);
+  new MutationObserver(scan).observe(document.documentElement, { childList: true, characterData: true, subtree: true });
 })();

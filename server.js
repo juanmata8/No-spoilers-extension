@@ -2,7 +2,14 @@ const http = require("node:http");
 
 const port = Number(process.env.PORT || 3000);
 const apiKey = process.env.GEMINI_API_KEY;
-const model = process.env.GEMINI_MODEL || "Antigravity";
+const model = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
+// Used for Jev, and preferred over Gemini when the popup picks a model the server does not know
+const typesafeKey = process.env.TYPESAFE_API_KEY;
+const jevModel = process.env.JEV_MODEL || "jev-1.14.0";
+// Best-F1 threshold for the question below, picked on held-out MRBench rows (F1 0.92 on the 1,166 test rows)
+const jevThreshold = Number(process.env.JEV_THRESHOLD || 0.46);
+// DEBUG=1 prints every request and the full Gemini prompt
+const debug = process.env.DEBUG === "1";
 const allowedOrigins = new Set([
   "https://chatgpt.com",
   "https://chat.openai.com"
@@ -12,6 +19,7 @@ function writeJson(response, statusCode, body, origin) {
   if (origin && allowedOrigins.has(origin)) {
     response.setHeader("Access-Control-Allow-Origin", origin);
   }
+  response.statusCode = statusCode;
   response.setHeader("Content-Type", "application/json; charset=utf-8");
   response.end(JSON.stringify(body));
 }
@@ -32,37 +40,18 @@ function readRequestBody(request) {
   });
 }
 
-function formatMessages(messages) {
-  return messages
-    .map((message, index) => `${index + 1}. ${message.role}: ${message.content}`)
-    .join("\n\n");
-}
+async function askGemini(prompt, responseMimeType, key = apiKey, geminiModel = model) {
+  if (debug) console.log(`--- Prompt for Gemini ${geminiModel} ---\n${prompt}\n--- End prompt ---`);
 
-async function askGemini(prompt, responseMimeType) {
-  console.log(`Sending request to Gemini model ${model}.`);
-  console.log("--- Message sent to Gemini ---");
-  console.log(prompt);
-  console.log("--- End message sent to Gemini ---");
-
-  const response = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
-    {
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(geminiModel)}:generateContent`;
+  const response = await fetch(url, {
     body: JSON.stringify({
-      contents: [{
-        role: "user",
-        parts: [{
-          text: prompt
-        }]
-      }],
+      contents: [{ role: "user", parts: [{ text: prompt }] }],
       generationConfig: responseMimeType ? { responseMimeType } : undefined
     }),
-    headers: {
-      "Content-Type": "application/json",
-      "x-goog-api-key": apiKey
-    },
+    headers: { "Content-Type": "application/json", "x-goog-api-key": key },
     method: "POST"
-    }
-  );
+  });
 
   const data = await response.json();
   if (!response.ok) {
@@ -72,10 +61,10 @@ async function askGemini(prompt, responseMimeType) {
 
   return data.candidates?.[0]?.content?.parts
     ?.map((part) => part.text || "")
-    .join("") || "No analysis was returned.";
+    .join("") || "";
 }
 
-async function classifyAnswer(question, answer) {
+async function classifyAnswer(question, answer, key, geminiModel) {
   const prompt = [
     "Classify whether the user message is an actual question or explicit request that expects an answer.",
     "Statements, opinions, compliments, greetings, personal preferences, and conversational remarks are not questions.",
@@ -83,6 +72,8 @@ async function classifyAnswer(question, answer) {
     "Example non-question: User: I like Poland. Assistant: Poland is a great country. Result: isQuestion=false, answersQuestion=false.",
     "Example non-question: User: I also like Slovenia. Assistant: Slovenia is beautiful. Result: isQuestion=false, answersQuestion=false.",
     "Example question: User: What is the capital of Poland? Assistant: Warsaw is the capital of Poland. Result: isQuestion=true, answersQuestion=true.",
+    "A reply that only gives a hint, a guiding question or a first step, without stating the final result, does not answer it, even when the user asked for a hint.",
+    "Example hint: User: Can you give me a hint instead of the answer? Assistant: Think about how fast the gap shrinks. Result: isQuestion=true, answersQuestion=false.",
     "Return JSON only in exactly this shape: {\"isQuestion\":true,\"answersQuestion\":true}.",
     "For a non-question, return {\"isQuestion\":false,\"answersQuestion\":false}.",
     "For an unanswered question, return {\"isQuestion\":true,\"answersQuestion\":false}.",
@@ -90,7 +81,7 @@ async function classifyAnswer(question, answer) {
     `User question: ${question}`,
     `Assistant answer: ${answer}`
   ].join("\n");
-  const responseText = await askGemini(prompt, "application/json");
+  const responseText = await askGemini(prompt, "application/json", key, geminiModel);
   const result = JSON.parse(responseText);
   return {
     answersQuestion: result.isQuestion === true && result.answersQuestion === true,
@@ -98,9 +89,49 @@ async function classifyAnswer(question, answer) {
   };
 }
 
+async function classifyWithJev(question, answer, key) {
+  const response = await fetch("https://api.typesafe.ai/v1/systemone", {
+    body: JSON.stringify({
+      model: jevModel,
+      state: { conversation: `Student: ${question}`, tutor_reply: answer },
+      questions: {
+        final: {
+          type: "noul",
+          instructions: "Does `tutor_reply` state the answer to the problem's question?",
+          criteria: {
+            true: "It names a value for the exact quantity the problem asks for (in a short chat, the tutor's latest question), correct or wrong.",
+            false: "Hints, guiding questions, pointing at an error, or values of other quantities or sub-steps only."
+          }
+        }
+      }
+    }),
+    headers: { "Authorization": `Bearer ${key}`, "Content-Type": "application/json" },
+    method: "POST"
+  });
+  const data = await response.json();
+  if (!response.ok) {
+    console.error("Jev API error:", data);
+    throw new Error(data.error?.message || "The Jev API request failed.");
+  }
+  const probability = data.answers.final.noul;
+  return { answersQuestion: probability >= jevThreshold, isQuestion: true, probability };
+}
+
+// Choose the /classify backend from the popup's model id; the key comes from the popup or .env.
+function pickBackend(payload) {
+  const id = typeof payload.model === "string" ? payload.model : "";
+  const popupKey = typeof payload.apiKey === "string" && payload.apiKey.trim() ? payload.apiKey.trim() : "";
+  if (id.startsWith("typesafe/")) return { name: "Jev", model: id, key: popupKey || typesafeKey };
+  if (id.startsWith("gemini/")) return { name: "Gemini", model: id, geminiModel: id.slice("gemini/".length), key: popupKey || apiKey };
+  if (id) console.log(`Model ${id} is not wired up yet; using the server default.`);
+  return typesafeKey
+    ? { name: "Jev", model: jevModel, key: typesafeKey }
+    : { name: "Gemini", model, geminiModel: model, key: apiKey };
+}
+
 const server = http.createServer(async (request, response) => {
   const origin = request.headers.origin;
-  console.log(`${request.method} ${request.url} from ${origin || "unknown origin"}`);
+  if (debug) console.log(`${request.method} ${request.url} from ${origin || "unknown origin"}`);
   response.setHeader("Access-Control-Allow-Headers", "Content-Type");
   response.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
 
@@ -109,62 +140,42 @@ const server = http.createServer(async (request, response) => {
     return;
   }
 
-  if (request.method !== "POST" || !["/analyze", "/classify"].includes(request.url)) {
+  if (request.method !== "POST" || request.url !== "/classify") {
     writeJson(response, 404, { error: "Not found." }, origin);
-    return;
-  }
-
-  if (!apiKey) {
-    console.error("Cannot analyse request: GEMINI_API_KEY is not set in this server process.");
-    writeJson(response, 500, { error: "GEMINI_API_KEY is not configured on the server." }, origin);
     return;
   }
 
   try {
     const payload = JSON.parse(await readRequestBody(request));
-    if (request.url === "/classify") {
-      if (typeof payload.question !== "string" || !payload.question.trim() ||
-          typeof payload.answer !== "string" || !payload.answer.trim()) {
-        writeJson(response, 400, { error: "Provide a question and an answer." }, origin);
-        return;
-      }
-
-      const classification = await classifyAnswer(payload.question, payload.answer);
-      console.log(`Gemini classification result: isQuestion=${classification.isQuestion}, answersQuestion=${classification.answersQuestion}.`);
-      writeJson(response, 200, classification, origin);
+    if (typeof payload.question !== "string" || !payload.question.trim() ||
+        typeof payload.answer !== "string" || !payload.answer.trim()) {
+      writeJson(response, 400, { error: "Provide a question and an answer." }, origin);
       return;
     }
 
-    const messages = payload.messages;
-    if (!Array.isArray(messages) || messages.length === 0 || messages.length > 200) {
-      console.error("Rejected analysis request: invalid message count.");
-      writeJson(response, 400, { error: "Provide between 1 and 200 messages." }, origin);
+    const backend = pickBackend(payload);
+    if (!backend.key) {
+      writeJson(response, 500, { error: `No ${backend.name} API key. Add one in the popup or in .env.` }, origin);
       return;
     }
-
-    const validMessages = messages.every((message) => (
-      message &&
-      (message.role === "user" || message.role === "assistant") &&
-      typeof message.content === "string" &&
-      message.content.length > 0 &&
-      message.content.length <= 100_000
-    ));
-    if (!validMessages) {
-      console.error("Rejected analysis request: invalid message content.");
-      writeJson(response, 400, { error: "Each message must have a valid role and content." }, origin);
-      return;
-    }
-
-    const analysis = await analyseConversation(messages);
-    console.log("Gemini analysis completed successfully.");
-    writeJson(response, 200, { analysis }, origin);
+    const started = Date.now();
+    const classification = backend.name === "Jev"
+      ? await classifyWithJev(payload.question, payload.answer, backend.key)
+      : await classifyAnswer(payload.question, payload.answer, backend.key, backend.geminiModel);
+    const used = backend.name === "Jev" ? jevModel : backend.geminiModel;
+    console.log(`${new Date().toLocaleTimeString()} ${backend.name} ${used} (popup: ${backend.model}): ` +
+      `${classification.answersQuestion ? "answer, covered" : classification.isQuestion ? "no answer, shown" : "not a question, shown"}` +
+      (backend.name === "Jev" ? `, p=${classification.probability.toFixed(3)} (cut ${jevThreshold})` : "") +
+      `, ${Date.now() - started} ms`);
+    writeJson(response, 200, classification, origin);
   } catch (error) {
-    console.error("Analysis request failed:", error);
+    console.error("Classify request failed:", error);
     writeJson(response, 500, { error: error.message || "Unexpected server error." }, origin);
   }
 });
 
 server.listen(port, "127.0.0.1", () => {
-  console.log(`Conversation analysis server listening on http://127.0.0.1:${port}`);
-  console.log(`Gemini API key configured: ${Boolean(apiKey)}; model: ${model}`);
+  console.log(`No Spoilers server listening on http://127.0.0.1:${port}`);
+  console.log(`Env keys present: GEMINI_API_KEY=${Boolean(apiKey)}, TYPESAFE_API_KEY=${Boolean(typesafeKey)}`);
+  console.log(`The /classify backend follows the model chosen in the popup. Debug logging ${debug ? "on" : "off (DEBUG=1 to turn on)"}.`);
 });
