@@ -1,7 +1,7 @@
 (function () {
   "use strict";
 
-  // Option A: the held-back reply is hidden by CSS (content.css) and a card takes its place.
+  // The held-back reply is hidden by CSS (content.css) and a card takes its place.
   const stateAttribute = "data-ns-state"; // checking | covered | shown | false | unchecked | ok
   const icons = {
     shield: '<path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z"/>',

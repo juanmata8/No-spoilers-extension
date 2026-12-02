@@ -1,0 +1,66 @@
+/* No Spoilers card styles.
+   Blue-violet while checking, warm amber when an answer is held back. Text and glass are mixed
+   from the page's own text colour (currentColor), so the card follows ChatGPT's light and dark themes. */
+[data-ns-state="checking"],
+[data-ns-state="covered"] { display: none !important; }
+
+[data-ns-ui] {
+  --ns-blue: #6f95ff; --ns-violet: #8f6bff; --ns-amber: #ffb347; --ns-orange: #ff9f43;
+  color: inherit; font: 14px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+[data-ns-ui] .ns-icon { display: inline-flex; flex: none; }
+
+/* Held-back reply: amber-edged glass card, as in A. */
+.ns-card {
+  position: relative; isolation: isolate;
+  border: 1px solid color-mix(in srgb, currentColor 10%, transparent); border-radius: 16px; margin: 4px 0 8px; padding: 16px 20px;
+  background:
+    linear-gradient(135deg, rgba(111, 149, 255, .10), rgba(143, 107, 255, .06) 55%, rgba(255, 179, 71, .06)),
+    color-mix(in srgb, currentColor 3%, transparent);
+}
+/* A's amber ring, cut out with a mask so it stays a thin edge; still, not spinning. */
+.ns-card::before {
+  content: ""; position: absolute; inset: -1px; z-index: -1; border-radius: inherit; padding: 1.5px;
+  background: linear-gradient(135deg, #ffd36b, var(--ns-orange) 35%, transparent 70%);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  opacity: .8; pointer-events: none;
+}
+.ns-title { align-items: center; display: flex; font-size: 15px; font-weight: 600; gap: 8px; margin: 0 0 6px; }
+.ns-title .ns-icon { color: var(--ns-orange); }
+.ns-sub { margin: 0 0 12px; opacity: .72; }
+.ns-lines span {
+  background: linear-gradient(90deg, rgba(255, 179, 71, .26), rgba(143, 107, 255, .18), rgba(255, 179, 71, .26));
+  border-radius: 4px; display: block; height: 8px; margin-bottom: 8px;
+}
+.ns-lines span:first-child { width: 90%; }
+.ns-lines span:last-child { margin-bottom: 14px; width: 68%; }
+.ns-actions { align-items: center; display: flex; flex-wrap: wrap; gap: 8px; }
+
+.ns-btn { align-items: center; background: none; border: 1px solid transparent; border-radius: 999px; box-sizing: border-box; color: inherit; cursor: pointer; display: inline-flex; font: inherit; font-weight: 500; gap: 6px; min-height: 36px; padding: 0 14px; transition: background .15s, border-color .15s; }
+.ns-btn:focus-visible { outline: 2px solid rgba(111, 149, 255, .85); outline-offset: 2px; }
+.ns-primary { background: rgba(111, 149, 255, .16); border-color: rgba(111, 149, 255, .38); font-weight: 600; }
+.ns-primary:hover { background: rgba(111, 149, 255, .26); }
+.ns-secondary { background: color-mix(in srgb, currentColor 6%, transparent); border-color: color-mix(in srgb, currentColor 16%, transparent); }
+.ns-secondary:hover, .ns-quiet:hover { background: color-mix(in srgb, currentColor 11%, transparent); }
+.ns-quiet { opacity: .75; }
+.ns-quiet:hover { opacity: 1; }
+
+/* Small status lines: Shown, Marked not a spoiler, Not checked. */
+.ns-mark { align-items: center; display: flex; flex-wrap: wrap; font-size: 13px; gap: 4px; margin: 0 0 6px; }
+.ns-mark > .ns-icon { color: var(--ns-blue); }
+.ns-mark-label {
+  border: 1px solid rgba(111, 149, 255, .28); border-radius: 999px; font-weight: 600; margin-right: 6px; padding: 2px 10px;
+  background: linear-gradient(135deg, rgba(111, 149, 255, .14), rgba(143, 107, 255, .10));
+}
+.ns-mark .ns-btn { min-height: 28px; padding: 0 10px; }
+
+/* Checking: blue-violet, as in A. */
+.ns-checking { align-items: center; display: flex; gap: 8px; padding: 6px 0; font-weight: 600; opacity: .85; }
+.ns-checking .ns-icon { color: var(--ns-violet); animation: ns-pulse 1.2s ease-in-out infinite; }
+@keyframes ns-pulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) {
+  .ns-checking .ns-icon { animation: none; }
+  .ns-btn { transition: none; }
+}

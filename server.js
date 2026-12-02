@@ -5,11 +5,8 @@ const path = require("node:path");
 const { spawn } = require("node:child_process");
 const readline = require("node:readline");
 
-// "A" or "B", passed by npm run startA / startB, to tag log lines.
-const variant = process.argv[2] ? process.argv[2].toUpperCase() : "";
-const tag = variant ? `[${variant}] ` : "";
-const log = (...args) => console.log(tag + args.join(" "));
-const logError = (...args) => console.error(tag + args.join(" "));
+const log = (...args) => console.log(args.join(" "));
+const logError = (...args) => console.error(args.join(" "));
 
 const port = Number(process.env.PORT || 3000);
 const bridgePort = Number(process.env.BRIDGE_PORT || 8010);

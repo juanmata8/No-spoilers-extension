@@ -2,12 +2,10 @@
   "name": "no-spoilers",
   "private": true,
   "version": "1.0.0",
-  "description": "No Spoilers: two front ends for A/B testing, sharing one local classification server.",
+  "description": "No Spoilers: a Chrome extension for ChatGPT and the local classification server it uses.",
   "main": "server.js",
   "scripts": {
-    "start": "node --env-file=.env server.js",
-    "startA": "node scripts/use-frontend.js A && node --env-file=.env server.js A",
-    "startB": "node scripts/use-frontend.js B && node --env-file=.env server.js B"
+    "start": "node --env-file=.env server.js"
   },
   "engines": {
     "node": ">=20.6"
