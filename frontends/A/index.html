@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>No Spoilers</title>
+  <style>
+    :root { font-family: Inter, ui-sans-serif, system-ui, sans-serif; color: #172033; background: #f7f9fc; }
+    * { box-sizing: border-box; } body { margin: 0; width: 390px; }
+    header { padding: 22px 24px 16px; background: #fff; border-bottom: 1px solid #e6eaf0; }
+    h1 { font-size: 19px; margin: 0 0 5px; } .subtitle { color: #647087; font-size: 12px; margin: 0; }
+    main { padding: 16px 18px 22px; } h2 { font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: #718099; margin: 0 0 9px; }
+    .cards { display: grid; gap: 8px; }
+    .card { position: relative; border: 1px solid #dfe5ee; border-radius: 13px; padding: 13px; background: #fff; cursor: pointer; transition: .15s; }
+    .card:hover, .card.selected { border-color: #5278e8; box-shadow: 0 3px 12px #5278e81c; }
+    .card.premium { border-color: #d3a33c; background: linear-gradient(135deg,#fffdf5,#fff); }
+    .card-top { display: flex; justify-content: space-between; gap: 8px; } .name { font-weight: 700; font-size: 13px; }
+    .cards { isolation: isolate; }               /* keeps the glow tied to each card */
+    .card::before {
+      content: ""; position: absolute; inset: -6px; z-index: -1;
+      border-radius: 18px;
+      background: radial-gradient(circle at var(--x, 50%) var(--y, 50%), #6f95ff 0%, #8f6bff 45%, transparent 60%);
+      filter: blur(14px);
+      opacity: 0; transform: scale(.96);
+      transition: opacity .25s ease, transform .25s ease;
+      pointer-events: none;
+    }
+    .card:hover::before { opacity: .35; transform: scale(1); }
+    .card:hover { top: -1px; } 
+
+    /* gold glow for the premium card */
+    .card.premium::before {
+      background: radial-gradient(circle at var(--x, 50%) var(--y, 50%), #ffd36b 0%, #f0a830 45%, transparent 75%);
+    }
+    .provider, .identifier, .description { color: #718099; font-size: 11px; margin-top: 3px; } .identifier { font-family: ui-monospace, monospace; font-size: 10px; } .accuracy { color: #167447; font-weight: 800; font-size: 18px; white-space: nowrap; }
+    .premium .accuracy { color: #a56a00; font-size: 22px; } .badge { display: inline-block; font-size: 10px; padding: 3px 7px; border-radius: 99px; background: #edf8f1; color: #177245; margin-top: 8px; }
+    .premium .badge { background: #fff0c7; color: #8b5a00; } .bar { height: 5px; background: #e9edf3; border-radius: 9px; margin-top: 10px; overflow: hidden; }
+    .fill { height: 100%; background: #51b681; border-radius: inherit; } .premium .fill { background: #d6a033; }
+    .config { display: none; margin-top: 18px; padding-top: 17px; border-top: 1px solid #e6eaf0; } .config.visible { display: block; }
+    .startup-error { display: none; margin: 0 0 14px; padding: 10px 12px; border-radius: 9px; background: #fff0f0; color: #a63b3b; font-size: 12px; }
+    label { display: block; font-size: 12px; font-weight: 700; margin-bottom: 7px; } .key-row { display: flex; gap: 6px; }
+    input { min-width: 0; flex: 1; border: 1px solid #ccd4e0; border-radius: 8px; padding: 9px; font: inherit; font-size: 12px; }
+    button { border: 0; border-radius: 8px; padding: 9px 11px; background: #4268d8; color: #fff; font-weight: 700; cursor: pointer; } button.secondary { background: #edf0f5; color: #42516a; }
+    .actions { display: flex; gap: 7px; margin-top: 8px; } .message { min-height: 17px; font-size: 11px; margin-top: 8px; } .success { color: #177245; } .error { color: #ba3e3e; }
+    .configured { color: #177245; font-size: 11px; margin: 0 0 8px; }
+    .card.active { cursor: default; }
+
+    .more { margin-top: 14px; }
+    .more summary {
+      display: flex; justify-content: space-between; align-items: center;
+      padding: 11px 14px; border: 1px solid #dfe5ee; border-radius: 12px; background: #fff;
+      color: #42516a; font-size: 13px; font-weight: 700; cursor: pointer; list-style: none;
+      transition: border-color .15s, box-shadow .15s;
+    }
+    .more summary::-webkit-details-marker { display: none; }
+    .more summary:hover { border-color: #5278e8; box-shadow: 0 3px 12px #5278e81c; }
+    .more summary:focus-visible, .card:focus-visible { outline: 2px solid #5278e8; outline-offset: 2px; }
+    .chev { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; transition: transform .15s; }
+    .more[open] .chev { transform: rotate(180deg); }
+    .more-body { padding-top: 14px; }
+    .more-body .config { margin-top: 16px; }
+    @media (prefers-reduced-motion: reduce) { .chev, .card, .card::before { transition: none; } }
+  </style>
+</head>
+<body>
+  <header><h1>Detection model</h1><p class="subtitle">Choose how No Spoilers spots answers.</p></header>
+  <main>
+    <div class="startup-error" id="startup-error"></div>
+    <h2>Currently active</h2>
+    <div class="cards" id="active-card" aria-live="polite"></div>
+    <details class="more" id="more">
+      <summary><span>Change model or API key</span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></summary>
+      <div class="more-body">
+        <h2>Compare accuracy</h2>
+        <div class="cards" id="cards" aria-label="Other detection models"></div>
+        <section class="config" id="config">
+          <label id="key-label" for="api-key">Provider API key</label>
+          <p class="configured" id="configured"></p>
+          <div class="key-row"><input id="api-key" type="password" autocomplete="off" placeholder="Paste your key"><button class="secondary" id="toggle-key" type="button">Show</button></div>
+          <div class="actions"><button id="save-key" type="button">Save API key</button><button class="secondary" id="remove-key" type="button">Remove</button></div>
+          <div class="message" id="message" role="status"></div>
+        </section>
+      </div>
+    </details>
+  </main>
+  <script src="popup.js"></script>
+</body>
+</html>

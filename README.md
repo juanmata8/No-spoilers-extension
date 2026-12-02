@@ -25,3 +25,7 @@ The server listens on `http://127.0.0.1:3000` and forwards each check to the cla
 The extension sends each finished question and reply to the local server. The selected model decides whether the reply gives away the answer. If it does, the reply is held back behind a card with **Hint instead**, **Try first** and **Show**.
 
 After changing the extension's files, reload it in `chrome://extensions` and open a new ChatGPT tab.
+
+## Earlier variants
+
+`frontends/A` and `frontends/B` are the two versions we A/B tested. The final extension in `extension/` grew out of B. They are kept for reference and are not loaded by default. To try one, stop the final extension, then **Load unpacked** on `frontends/A` or `frontends/B`. Both use the same server.
