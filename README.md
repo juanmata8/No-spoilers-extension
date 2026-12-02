@@ -8,6 +8,8 @@ Node.js 20.6 or newer is required. The classifier lives in the sibling repo `adv
 
 Add an API key either to `.env` or in the extension's popup.
 
+In the hand-in zips the classifier folder is `no-spoilers-detector`, so set `CLASSIFIER_REPO=../no-spoilers-detector` in `.env` (copy `.env.example` first).
+
 ```sh
 npm start
 ```
