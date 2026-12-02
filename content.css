@@ -1,5 +1,3 @@
-/* No Spoilers, option A. Monochrome: every colour is derived from the host page's text colour,
-   so the card follows ChatGPT's light and dark themes without its own palette. */
 [data-ns-state="checking"],
 [data-ns-state="covered"] { display: none !important; }
 

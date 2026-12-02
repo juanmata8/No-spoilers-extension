@@ -9,7 +9,6 @@ svg { width:100%; height:100%; fill:none; stroke:currentColor; stroke-width:1.5;
 .ico { display:inline-grid; width:18px; height:18px; flex:none; }
 h1 { font-size:15px; font-weight:600; margin:0; display:flex; align-items:center; gap:8px; }
 .muted { color:color-mix(in srgb, currentColor 72%, transparent); }
-.sr { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }
 .banner { border:1px solid color-mix(in srgb, currentColor 45%, transparent); border-radius:12px; padding:10px 14px; margin:0 0 12px; font-weight:500; }
 .btn { background:none; border:1px solid color-mix(in srgb, currentColor 40%, transparent); border-radius:999px; color:inherit; cursor:pointer; font:inherit; font-weight:500; min-height:34px; padding:0 14px; }
 .btn:hover { background:color-mix(in srgb, currentColor 8%, transparent); }
@@ -25,7 +24,6 @@ h1 { font-size:15px; font-weight:600; margin:0; display:flex; align-items:center
 .keyrow input { flex:1; min-width:0; min-height:36px; border:1px solid color-mix(in srgb, currentColor 45%, transparent); border-radius:999px; background:transparent; color:inherit; font:inherit; padding:0 14px; }
 .keyact { display:flex; gap:8px; margin-top:8px; }
 .msg { margin:8px 0 0; font-size:13px; font-weight:500; }
-.hint { margin:10px 0 0; font-size:13px; }
 .card { border:1px solid color-mix(in srgb, currentColor 18%, transparent); border-radius:16px; padding:16px 20px; }
 .big { font-size:17px; font-weight:600; margin:0 0 4px; }
 details { margin-top:12px; }
@@ -53,7 +51,7 @@ details[open] .chev { transform:rotate(180deg); }
   <p class="muted" style="margin:0">Using <b data-active></b>, <span data-acc></span> accuracy on our test set.</p>
   <p class="muted" id="keystate" style="margin:6px 0 0"></p>
 </section>
-<details id="change">
+<details>
   <summary><span>Change model</span><span class="ico chev" data-icon="chevron"></span></summary>
   <div id="list" role="radiogroup" aria-label="Detection model"></div>
   <section class="keybox" id="key-section">

@@ -1,8 +1,8 @@
 const http = require("node:http");
 
 const port = Number(process.env.PORT || 3000);
-const apiKey = process.env.GEMINI_API_KEY;
-const model = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
+const geminiKey = process.env.GEMINI_API_KEY;
+const defaultGeminiModel = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
 // Used for Jev, and preferred over Gemini when the popup picks a model the server does not know
 const typesafeKey = process.env.TYPESAFE_API_KEY;
 const jevModel = process.env.JEV_MODEL || "jev-1.14.0";
@@ -40,7 +40,7 @@ function readRequestBody(request) {
   });
 }
 
-async function askGemini(prompt, responseMimeType, key = apiKey, geminiModel = model) {
+async function askGemini(prompt, responseMimeType, key, geminiModel) {
   if (debug) console.log(`--- Prompt for Gemini ${geminiModel} ---\n${prompt}\n--- End prompt ---`);
 
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(geminiModel)}:generateContent`;
@@ -64,7 +64,7 @@ async function askGemini(prompt, responseMimeType, key = apiKey, geminiModel = m
     .join("") || "";
 }
 
-async function classifyAnswer(question, answer, key, geminiModel) {
+async function classifyWithGemini(question, answer, key, geminiModel) {
   const prompt = [
     "Classify whether the user message is an actual question or explicit request that expects an answer.",
     "Statements, opinions, compliments, greetings, personal preferences, and conversational remarks are not questions.",
@@ -117,7 +117,6 @@ async function classifyWithJev(question, answer, key) {
   return { answersQuestion: probability >= jevThreshold, isQuestion: true, probability };
 }
 
-// Choose the /classify backend from the popup's model id; the key comes from the popup or .env.
 function pickBackend(payload) {
   const id = typeof payload.model === "string" ? payload.model : "";
   const popupKey = typeof payload.apiKey === "string" ? payload.apiKey.trim() : "";
@@ -125,12 +124,12 @@ function pickBackend(payload) {
     return { name: "Jev", model: id, key: popupKey || typesafeKey };
   }
   if (id.startsWith("gemini/")) {
-    return { name: "Gemini", model: id, geminiModel: id.slice("gemini/".length), key: popupKey || apiKey };
+    return { name: "Gemini", model: id, geminiModel: id.slice("gemini/".length), key: popupKey || geminiKey };
   }
   if (id) console.log(`Model ${id} is not wired up yet; using the server default.`);
   return typesafeKey
     ? { name: "Jev", model: jevModel, key: typesafeKey }
-    : { name: "Gemini", model, geminiModel: model, key: apiKey };
+    : { name: "Gemini", model: defaultGeminiModel, geminiModel: defaultGeminiModel, key: geminiKey };
 }
 
 const server = http.createServer(async (request, response) => {
@@ -165,7 +164,7 @@ const server = http.createServer(async (request, response) => {
     const started = Date.now();
     const classification = backend.name === "Jev"
       ? await classifyWithJev(payload.question, payload.answer, backend.key)
-      : await classifyAnswer(payload.question, payload.answer, backend.key, backend.geminiModel);
+      : await classifyWithGemini(payload.question, payload.answer, backend.key, backend.geminiModel);
     const used = backend.name === "Jev" ? jevModel : backend.geminiModel;
     let outcome = "not a question, shown";
     if (classification.answersQuestion) outcome = "answer, covered";
@@ -182,7 +181,7 @@ const server = http.createServer(async (request, response) => {
 
 server.listen(port, "127.0.0.1", () => {
   console.log(`No Spoilers server listening on http://127.0.0.1:${port}`);
-  console.log(`Env keys present: GEMINI_API_KEY=${Boolean(apiKey)}, TYPESAFE_API_KEY=${Boolean(typesafeKey)}`);
+  console.log(`Env keys present: GEMINI_API_KEY=${Boolean(geminiKey)}, TYPESAFE_API_KEY=${Boolean(typesafeKey)}`);
   console.log("The /classify backend follows the model chosen in the popup.");
   console.log(`Debug logging ${debug ? "on" : "off (DEBUG=1 to turn on)"}.`);
 });

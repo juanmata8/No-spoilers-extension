@@ -1,12 +1,11 @@
 (function () {
   "use strict";
 
-  // A held-back reply is hidden by CSS (content.css) and a card takes its place.
-  // Values: checking | covered | shown | false | unchecked | ok
-  const stateAttribute = "data-ns-state";
+  // Reply state, read by content.css: checking | covered | shown | false | unchecked | ok
+  const STATE_ATTRIBUTE = "data-ns-state";
   // States that show something next to the reply (a card or a small mark)
-  const statesWithUi = ["checking", "covered", "shown", "false", "unchecked"];
-  const icons = {
+  const STATES_WITH_UI = ["checking", "covered", "shown", "false", "unchecked"];
+  const ICONS = {
     shield: '<path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z"/>',
     bulb: '<path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-4 10.5c.7.7 1 1.5 1 2.5h6c0-1 .3-1.8 1-2.5A6 6 0 0 0 12 3z"/>',
     pencil: '<path d="M4 20h4L19 9l-4-4L4 16z"/>',
@@ -17,16 +16,16 @@
 
   // ChatGPT gives replies no id or role, so we find the hidden heading of each user turn
   // and treat everything after it as the reply.
-  const userHead = 'h4[data-conversation-role="user"]';
-  const userBubble = "[data-user-message-bubble]";
+  const USER_HEAD = 'h4[data-conversation-role="user"]';
+  const USER_BUBBLE = "[data-user-message-bubble]";
   // Fallback: the logged-out site (li[data-message-role]) and the older one ([data-message-author-role]).
-  const legacyMessage = "[data-message-author-role], [data-message-role]";
+  const LEGACY_MESSAGE = "[data-message-author-role], [data-message-role]";
   // The "Thinking" slot and older streaming marks
-  const busySelector = '[data-response-starting], .result-streaming, [aria-busy="true"]';
+  const BUSY_SELECTOR = '[data-response-starting], .result-streaming, [aria-busy="true"]';
   // Not verified on the live site, hence the 8s cap in scan()
-  const stopSelector = '[data-testid="stop-button"], button[aria-label^="Stop"]';
+  const STOP_SELECTOR = '[data-testid="stop-button"], button[aria-label^="Stop"]';
   // Left out when reading a turn's text
-  const noise = [
+  const NOISE_SELECTOR = [
     "[data-ns-ui]", "[data-response-starting]", "h4[data-conversation-role]", ".sr-only", "button",
     '[role="status"]', '[data-markdown-copy="exclude"]'
   ].join(", ");
@@ -34,14 +33,14 @@
   function textOf(nodes, preferred) {
     return nodes.map((node) => {
       const copy = (node.querySelector(preferred) || node).cloneNode(true);
-      if (copy.matches(noise)) return "";
-      copy.querySelectorAll(noise).forEach((element) => element.remove());
+      if (copy.matches(NOISE_SELECTOR)) return "";
+      copy.querySelectorAll(NOISE_SELECTOR).forEach((element) => element.remove());
       return copy.textContent.trim();
     }).filter(Boolean).join("\n");
   }
 
   function isUserTurn(node) {
-    const user = `${userHead}, ${userBubble}`;
+    const user = `${USER_HEAD}, ${USER_BUBBLE}`;
     return node.matches(user) || node.querySelector(user) !== null;
   }
 
@@ -58,21 +57,21 @@
   function findPairs() {
     const pairs = [];
     const seen = {};
-    document.querySelectorAll(userHead).forEach((head) => {
+    document.querySelectorAll(USER_HEAD).forEach((head) => {
       // The turn is the heading's wrapper, or the first ancestor that has the reply as a sibling.
       let turn = head.parentElement;
       const atTop = (node) => !node.parentElement ||
         node.parentElement.matches("[data-thread-user-message-navigation-content], main, body");
       while (!atTop(turn) && !replyParts(turn).length) turn = turn.parentElement;
-      const question = textOf([turn], userBubble);
+      const question = textOf([turn], USER_BUBBLE);
       seen[question] = (seen[question] || 0) + 1;
       const parts = replyParts(turn);
       if (parts.length) pairs.push({ key: `${question}#${seen[question]}`, question, parts });
     });
-    if (pairs.length || document.querySelector(userHead)) return pairs;
+    if (pairs.length || document.querySelector(USER_HEAD)) return pairs;
 
     const roleOf = (node) => node.getAttribute("data-message-author-role") || node.getAttribute("data-message-role");
-    const turns = Array.from(document.querySelectorAll(legacyMessage));
+    const turns = Array.from(document.querySelectorAll(LEGACY_MESSAGE));
     turns.forEach((message, index) => {
       if (roleOf(message) !== "assistant") return;
       const question = turns.slice(0, index).reverse().find((turn) => roleOf(turn) === "user");
@@ -101,7 +100,7 @@
     const span = el("span", "ns-icon");
     const attributes = 'viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" ' +
       'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"';
-    span.innerHTML = `<svg ${attributes}>${icons[name]}</svg>`;
+    span.innerHTML = `<svg ${attributes}>${ICONS[name]}</svg>`;
     return span;
   }
 
@@ -112,14 +111,14 @@
     return element;
   }
 
-  const composerSelector = [
+  const COMPOSER_SELECTOR = [
     "#prompt-textarea", '[contenteditable="true"][role="textbox"]',
     'form[data-chatgpt-composer] [contenteditable="true"]', "textarea"
   ].join(", ");
 
   // Types into the host's own composer and sends, so the hint request is a normal chat message.
   function sendToChat(text) {
-    const box = document.querySelector(composerSelector);
+    const box = document.querySelector(COMPOSER_SELECTOR);
     if (!box) return;
     box.focus();
     if (box.tagName === "TEXTAREA") {
@@ -176,7 +175,7 @@
         }),
         button("Try first", "pencil", record.hinted ? "primary" : "secondary", () => {
           set({ note: "Take your time. Type your answer in the box below." });
-          document.querySelector(composerSelector)?.focus();
+          document.querySelector(COMPOSER_SELECTOR)?.focus();
         }),
         button("Show", "eye", "quiet", () => set({ state: "shown", note: "" }))));
     card.setAttribute("role", "group");
@@ -184,18 +183,16 @@
     return card;
   }
 
-  // Stamps the state on every part (content.css hides checking/covered) and keeps one card before the first part.
   // The card is a sibling, not a child, so React re-rendering the reply cannot drop or clip it.
-  // If it does go, the next scan puts it back.
   function render(parts, record) {
     const signature = [record.state, record.note || "", record.hinted ? "hinted" : ""].join("|");
     parts.forEach((part) => {
-      if (part.getAttribute(stateAttribute) !== record.state) part.setAttribute(stateAttribute, record.state);
+      if (part.getAttribute(STATE_ATTRIBUTE) !== record.state) part.setAttribute(STATE_ATTRIBUTE, record.state);
     });
     const before = parts[0].previousElementSibling;
     const current = before?.hasAttribute("data-ns-ui") ? before : null;
     if (current && current.getAttribute("data-ns-ui") === signature) return;
-    if (!current && !statesWithUi.includes(record.state)) return;
+    if (!current && !STATES_WITH_UI.includes(record.state)) return;
     current?.remove();
     const ui = buildUi(record);
     if (ui) {
@@ -216,7 +213,7 @@
         chrome.storage.local.get(["selectedModel", "apiKeys"], (stored) => {
           resolve(chrome.runtime.lastError ? {} : stored || {});
         });
-      } catch (error) {
+      } catch {
         resolve({});
       }
     })
@@ -248,28 +245,24 @@
         clearTimeout(timeout);
         if (verdicts.get(key) !== record) return; // the reply changed while we were checking; the newer check decides
         log("got result: answersQuestion =", data.answersQuestion);
-        record.verdict = data.answersQuestion ? "yes" : "no";
         record.state = data.answersQuestion ? "covered" : "ok";
         scan();
       })
       .catch((error) => {
         clearTimeout(timeout);
         if (verdicts.get(key) !== record) return;
-        record.verdict = "unavailable";
         record.state = "unchecked";
         scan();
         console.warn("[No Spoilers] Classification failed, reply left visible:", error.name, error.message);
       });
   }
 
-  // Every reply is hidden as soon as it appears ("checking"), so streamed tokens never show the answer.
-  // It is classified once its text has been unchanged for 1.5s and nothing says it is still streaming
-  // (after 8s unchanged we stop trusting those marks). If the text changes later, it is checked again.
+  // Hidden from the first token; classified after 1.5s unchanged with no streaming mark (8s cap, the marks can lie).
   function scan() {
-    const stale = new Set(document.querySelectorAll(`[${stateAttribute}]`));
-    const stopping = !!document.querySelector(stopSelector);
+    const stale = new Set(document.querySelectorAll(`[${STATE_ATTRIBUTE}]`));
+    const stopping = !!document.querySelector(STOP_SELECTOR);
     findPairs().forEach(({ key, question, parts }) => {
-      const busy = parts.some((part) => part.matches(busySelector) || part.querySelector(busySelector));
+      const busy = parts.some((part) => part.matches(BUSY_SELECTOR) || part.querySelector(BUSY_SELECTOR));
       const raw = parts.map((part) => part.textContent.length).join();
       let record = verdicts.get(key);
       if (!record || record.raw !== raw) {
@@ -298,9 +291,9 @@
         classifyAnswer(question, record.answer, record, key);
       }
     });
-    stale.forEach((node) => node.removeAttribute(stateAttribute));
+    stale.forEach((node) => node.removeAttribute(STATE_ATTRIBUTE));
     document.querySelectorAll("[data-ns-ui]").forEach((ui) => {
-      if (!ui.nextElementSibling?.hasAttribute(stateAttribute)) ui.remove();
+      if (!ui.nextElementSibling?.hasAttribute(STATE_ATTRIBUTE)) ui.remove();
     });
   }
 
